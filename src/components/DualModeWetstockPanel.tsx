@@ -14,6 +14,8 @@ import {
   ClipboardCheck,
 } from 'lucide-react';
 import { hashAuditSignature } from '../popiActCompliance';
+import { getActiveTenant } from '../multiTenantConfig';
+import { closeShiftHandover } from '../lib/wetstockAuditLedger';
 
 export const WETSTOCK_ROLLOVER_STORAGE_KEY = 'forecourt_wetstock_rollover_v1';
 
@@ -23,6 +25,7 @@ export type DualModeTankId = 'TK-ULP95-01' | 'TK-AGO50-02';
 export interface TankShiftState {
   tankId: DualModeTankId;
   tankLabel: string;
+  capacityLitres: number;
   productType: 'PETROL' | 'DIESEL';
   alphaCoeff: number; // thermal expansion coefficient per °C
   shiftNumber: number;
@@ -55,6 +58,7 @@ const DEFAULT_TANKS: Record<DualModeTankId, TankShiftState> = {
   'TK-ULP95-01': {
     tankId: 'TK-ULP95-01',
     tankLabel: 'ULP 95 Unleaded Petrol — Tank 1 (30,000L)',
+    capacityLitres: 30000,
     productType: 'PETROL',
     alphaCoeff: 0.0012,
     shiftNumber: 1,
@@ -71,6 +75,7 @@ const DEFAULT_TANKS: Record<DualModeTankId, TankShiftState> = {
   'TK-AGO50-02': {
     tankId: 'TK-AGO50-02',
     tankLabel: 'AGO 50ppm Diesel — Tank 2 (35,000L)',
+    capacityLitres: 35000,
     productType: 'DIESEL',
     alphaCoeff: 0.00085,
     shiftNumber: 1,
@@ -122,8 +127,14 @@ export const DualModeWetstockPanel: React.FC = () => {
     () => loadRolloverState().history
   );
   const [rolloverBanner, setRolloverBanner] = useState<string>('');
+  const [boundsError, setBoundsError] = useState<string>('');
 
-  const tank = tanksState[activeTankId];
+  const rawTank = tanksState[activeTankId];
+  const tank: TankShiftState = {
+    ...rawTank,
+    capacityLitres:
+      rawTank.capacityLitres || DEFAULT_TANKS[activeTankId].capacityLitres,
+  };
 
   useEffect(() => {
     const loaded = loadRolloverState();
@@ -132,6 +143,7 @@ export const DualModeWetstockPanel: React.FC = () => {
   }, []);
 
   const updateTankField = (field: keyof TankShiftState, value: number) => {
+    setBoundsError('');
     setTanksState((prev) => ({
       ...prev,
       [activeTankId]: {
@@ -140,6 +152,26 @@ export const DualModeWetstockPanel: React.FC = () => {
       },
     }));
   };
+
+  const boundsValidationError = useMemo(() => {
+    const cap = tank.capacityLitres;
+    if (tank.openingDipLitres < 0 || tank.openingDipLitres > cap) {
+      return `INVALID_TANK_BOUNDS: Opening dip (${tank.openingDipLitres}L) must be between 0L and ${cap.toLocaleString()}L capacity.`;
+    }
+    if (tank.morningVerifyDipLitres < 0 || tank.morningVerifyDipLitres > cap) {
+      return `INVALID_TANK_BOUNDS: Morning verification dip (${tank.morningVerifyDipLitres}L) must be between 0L and ${cap.toLocaleString()}L capacity.`;
+    }
+    if (tank.deliveryEbolLitres < 0 || tank.deliveryEbolLitres > cap) {
+      return `INVALID_TANK_BOUNDS: Delivery eBOL volume (${tank.deliveryEbolLitres}L) must be between 0L and ${cap.toLocaleString()}L.`;
+    }
+    if (tank.closingDipLitres < 0 || tank.closingDipLitres > cap) {
+      return `INVALID_TANK_BOUNDS: Closing dip (${tank.closingDipLitres}L) must be between 0L and ${cap.toLocaleString()}L capacity.`;
+    }
+    if (tank.closingMeterTotalizer < tank.openingMeterTotalizer) {
+      return `INVALID_TANK_BOUNDS: Closing meter (${tank.closingMeterTotalizer}) cannot be less than opening meter (${tank.openingMeterTotalizer}).`;
+    }
+    return '';
+  }, [tank]);
 
   // Mass-Balance & 15°C Thermal VCF Calculations
   const metrics = useMemo(() => {
@@ -182,6 +214,11 @@ export const DualModeWetstockPanel: React.FC = () => {
   }, [tank]);
 
   const handleLockShiftAndRollOver = async () => {
+    if (boundsValidationError) {
+      setBoundsError(boundsValidationError);
+      return;
+    }
+    setBoundsError('');
     const nowIso = new Date().toISOString();
     const lockedDip = tank.closingDipLitres;
     const lockedMeter = tank.closingMeterTotalizer;
@@ -236,6 +273,21 @@ export const DualModeWetstockPanel: React.FC = () => {
     setRolloverBanner(
       `Shift #${tank.shiftNumber} locked! Closing Dip (${lockedDip} L) and Closing Meter (${lockedMeter} L) rolled over as Shift #${nextShiftNum} Opening Dip & Opening Meter.`
     );
+
+    const tenant = getActiveTenant();
+    closeShiftHandover({
+      siteCode: tenant.siteCode,
+      shiftId: `S${tank.shiftNumber}-${activeTankId}`,
+      handoverClosedBy: 'Forecourt Shift Supervisor',
+      assignedOwner: metrics.isOutOfTolerance ? 'Section 16.2 Wetstock Lead' : 'Forecourt Shift Supervisor',
+      varianceLitres: metrics.varianceLitres,
+      varianceValueLocal: Math.round(metrics.varianceLitres * 22.5 * 100) / 100,
+      currency: 'ZAR',
+      hasOpenDiscrepancy: metrics.isOutOfTolerance || metrics.hasOvernightStaticLoss,
+      toleranceLitres: 50,
+      notes: `${mode} rollover on ${activeTankId} (SHA-256: ${sha256Hash.slice(0, 12)})`,
+      sha256Signature: sha256Hash,
+    });
 
     try {
       localStorage.setItem(
@@ -403,6 +455,18 @@ export const DualModeWetstockPanel: React.FC = () => {
           <span>Reset Shift Demo</span>
         </button>
       </div>
+
+      {/* Tank Physical Bounds Guardrail Banner */}
+      {(boundsError || boundsValidationError) && (
+        <div
+          role="alert"
+          data-testid="dual-mode-bounds-error"
+          className="p-4 rounded-2xl bg-rose-950/60 border border-rose-500 text-rose-200 text-xs font-bold flex items-center gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+          <span>{boundsError || boundsValidationError}</span>
+        </div>
+      )}
 
       {/* Rollover Confirmation Banner */}
       {rolloverBanner && (

@@ -36,6 +36,8 @@ import { CanonicalFuelGrade } from '../../lib/pos-ingestion-adapter';
 import {
   convertDipMmToLitres,
   evaluateWaterInterface,
+  parseAndValidateStrappingCsv,
+  StrappingPoint,
   verifyTankerDeliveryBol,
   CLEANING_CHECKLIST_TEMPLATES,
   CleaningTaskArea,
@@ -44,6 +46,7 @@ import {
   saveCleaningLogEntry,
 } from '../../lib/wetstock-engine';
 import { addNcrs } from '../../lib/ncrStore';
+import { hasRecordedWaybill, recordWaybills } from '../../lib/wetstockAuditLedger';
 import { hashAuditSignature } from '../../popiActCompliance';
 
 export type ForecourtSubTab = 'offload' | 'dipping' | 'cleaning' | 'emergency';
@@ -107,10 +110,56 @@ export const ForecourtFuelOpsWorkspace: React.FC<ForecourtFuelOpsWorkspaceProps>
   const [dipMm, setDipMm] = useState<number>(1350);
   const [waterMm, setWaterMm] = useState<number>(4);
   const [atgLitres, setAtgLitres] = useState<number>(17100);
+  const [strappingCsvInput, setStrappingCsvInput] = useState<string>(
+    '0,0\n300,1850\n600,5200\n900,9600\n1200,14600\n1500,19650\n1800,24300\n2100,27950\n2400,30000'
+  );
+  const [customStrappingTable, setCustomStrappingTable] = useState<StrappingPoint[] | undefined>(
+    undefined
+  );
+  const [strappingStatus, setStrappingStatus] = useState<{
+    valid: boolean;
+    message: string;
+  } | null>(null);
 
-  const strappedLitres = convertDipMmToLitres(dipMm, dipTankCap);
-  const waterEval = evaluateWaterInterface(waterMm, dipGrade);
+  const dipBoundsError = (() => {
+    if (dipMm < 0) {
+      return `INVALID_TANK_BOUNDS: Manual dipstick height (${dipMm}mm) cannot be negative.`;
+    }
+    if (waterMm < 0) {
+      return `INVALID_TANK_BOUNDS: Water-paste level (${waterMm}mm) cannot be negative.`;
+    }
+    if (atgLitres < 0 || atgLitres > dipTankCap) {
+      return `INVALID_TANK_BOUNDS: ATG volume (${atgLitres.toLocaleString()}L) must be within [0, ${dipTankCap.toLocaleString()}L].`;
+    }
+    return '';
+  })();
+
+  let strappedLitres = 0;
+  if (!dipBoundsError) {
+    try {
+      strappedLitres = convertDipMmToLitres(dipMm, dipTankCap, customStrappingTable);
+    } catch {
+      strappedLitres = 0;
+    }
+  }
+  const waterEval = evaluateWaterInterface(Math.max(0, waterMm), dipGrade);
   const dipVsAtgDiff = Math.round((strappedLitres - atgLitres) * 10) / 10;
+
+  const handleValidateStrappingTable = () => {
+    const parsed = parseAndValidateStrappingCsv(strappingCsvInput);
+    if (!parsed.valid || !parsed.table) {
+      setStrappingStatus({
+        valid: false,
+        message: parsed.errors.join(' '),
+      });
+      return;
+    }
+    setCustomStrappingTable(parsed.table);
+    setStrappingStatus({
+      valid: true,
+      message: `Calibration table verified (${parsed.table.length} monotonic points applied).`,
+    });
+  };
 
   // BOL Pre-Offload Safety Gate & 15°C Calculator state
   const [bolRef, setBolRef] = useState<string>('BOL-2026-4410');
@@ -152,10 +201,17 @@ export const ForecourtFuelOpsWorkspace: React.FC<ForecourtFuelOpsWorkspaceProps>
     CLEANING_CHECKLIST_TEMPLATES[0];
 
   const handleRunBolVerification = () => {
+    const cleanBol = bolRef.trim();
+    if (!cleanBol || hasRecordedWaybill(tenant.siteCode, cleanBol)) {
+      setBolResultMsg(
+        `BLOCKED: DUPLICATE_WAYBILL: BOL "${cleanBol || '(empty)'}" already exists for station ${tenant.siteCode}. Duplicate deliveries are blocked to prevent stock inflation.`
+      );
+      return;
+    }
     const res = verifyTankerDeliveryBol({
       siteCode: tenant.siteCode,
       tankId: 'TK-01',
-      bolReference: bolRef,
+      bolReference: cleanBol,
       fuelGrade: tankGrade,
       tankCapacityLitres: dipTankCap,
       preDropLitres: preDropL,
@@ -175,11 +231,13 @@ export const ForecourtFuelOpsWorkspace: React.FC<ForecourtFuelOpsWorkspaceProps>
     if (res.status === 'BLOCKED_SAFETY_GATE') {
       setBolResultMsg(`BLOCKED: ${res.safetyGate.blockingReasons.join(' | ')}`);
     } else if (res.status === 'SHORTAGE_NCR' && res.ncr) {
+      recordWaybills(tenant.siteCode, [cleanBol], 'BOL-DROP');
       addNcrs([res.ncr]);
       setBolResultMsg(
         `BOL SHORTAGE NCR OPENED (${res.deliveryVarianceLitres}L / ${res.deliveryVariancePercent}%). 15°C BOL=${res.bolCompensated15CLitres}L vs Recv=${res.receivedCompensated15CLitres}L.`
       );
     } else {
+      recordWaybills(tenant.siteCode, [cleanBol], 'BOL-DROP');
       setBolResultMsg(
         `VERIFIED: 15°C BOL=${res.bolCompensated15CLitres}L vs Recv=${res.receivedCompensated15CLitres}L (Var ${res.deliveryVarianceLitres}L / ${res.deliveryVariancePercent}%).`
       );
@@ -488,6 +546,58 @@ export const ForecourtFuelOpsWorkspace: React.FC<ForecourtFuelOpsWorkspaceProps>
               <div className="font-black text-white">Water Interface: {waterEval.status}</div>
               <div className="text-slate-200 mt-1">{waterEval.alertMessage}</div>
             </div>
+          </div>
+
+          {dipBoundsError && (
+            <div
+              role="alert"
+              data-testid="dip-bounds-error"
+              className="p-3.5 rounded-2xl bg-rose-950/60 border border-rose-500 text-rose-200 text-xs font-bold flex items-center gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+              <span>{dipBoundsError}</span>
+            </div>
+          )}
+
+          {/* Custom Tank Strapping Table Import & Monotonicity Validation */}
+          <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-black text-white">
+                  Tank Strapping Calibration Table (mm, litres CSV)
+                </div>
+                <div className="text-slate-400 text-[11px]">
+                  Enforces strict monotonic non-decreasing volume as dip height increases; inverted or negative curves are rejected.
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="validate-strapping-btn"
+                onClick={handleValidateStrappingTable}
+                className="px-3.5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black transition"
+              >
+                Validate &amp; Apply Calibration Table
+              </button>
+            </div>
+            <textarea
+              rows={3}
+              data-testid="strapping-table-textarea"
+              value={strappingCsvInput}
+              onChange={(e) => setStrappingCsvInput(e.target.value)}
+              className="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 font-mono text-[11px] text-slate-200"
+            />
+            {strappingStatus && (
+              <div
+                data-testid="strapping-validation-status"
+                className={`p-3 rounded-xl border font-bold ${
+                  strappingStatus.valid
+                    ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
+                    : 'bg-rose-950/60 border-rose-500 text-rose-200'
+                }`}
+              >
+                {strappingStatus.message}
+              </div>
+            )}
           </div>
         </div>
       )}

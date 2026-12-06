@@ -13,6 +13,7 @@ try {
       contents: `
         export * from './src/lib/pos-ingestion-adapter.ts';
         export * from './src/lib/wetstock-engine.ts';
+        export * from './src/lib/wetstockAuditLedger.ts';
       `,
       resolveDir: process.cwd(),
       loader: 'ts',
@@ -200,7 +201,116 @@ try {
   assert.ok(ncrCategories.has('NOZZLE_METER_DRIFT'));
   assert.ok(ncrCategories.has('CASH_UP_VARIANCE'));
 
-  console.log('ALL DETERMINISTIC WETSTOCK & POS ADAPTER ENGINE ASSERTIONS PASSED!');
+  // 9. Guardrail Scenario 1: Station ID mismatch & Duplicate Waybill Hard Blocks
+  const mismatchCheck = mod.validateWebhookPayload(
+    {
+      rawContent: mod.generateSamplePosExport('WINBRANCH', 'CSV', 'STN-OTHER'),
+      vendor: 'WINBRANCH',
+      siteCode: 'STN-OTHER',
+    },
+    { expectedSiteCode: 'STN-ALPHA' }
+  );
+  assert.equal(mismatchCheck.valid, false);
+  assert.equal(mismatchCheck.code, 'STATION_ID_MISMATCH');
+
+  const firstWbRes = mod.validateWebhookPayload(
+    {
+      rawContent: [
+        'RECORD_TYPE,SITE_CODE,SHIFT_ID,TANK_ID,GRADE,CAPACITY_L,OPEN_L,DELIVERY_L,WAYBILL_REF,CLOSE_ATG_L,WATER_MM,TEMP_C',
+        'TANK,STN-ALPHA,SHF-G1,TK-01,ULP_95,30000,10000,8000,WB-DEDUP-9001,18000,2,15',
+      ].join('\n'),
+      siteCode: 'STN-ALPHA',
+    },
+    { expectedSiteCode: 'STN-ALPHA', existingWaybills: [] }
+  );
+  assert.equal(firstWbRes.valid, true);
+
+  const dupWbRes = mod.validateWebhookPayload(
+    {
+      rawContent: [
+        'RECORD_TYPE,SITE_CODE,SHIFT_ID,TANK_ID,GRADE,CAPACITY_L,OPEN_L,DELIVERY_L,WAYBILL_REF,CLOSE_ATG_L,WATER_MM,TEMP_C',
+        'TANK,STN-ALPHA,SHF-G2,TK-01,ULP_95,30000,18000,8000,WB-DEDUP-9001,26000,2,15',
+      ].join('\n'),
+      siteCode: 'STN-ALPHA',
+    },
+    { expectedSiteCode: 'STN-ALPHA', existingWaybills: ['WB-DEDUP-9001'] }
+  );
+  assert.equal(dupWbRes.valid, false);
+  assert.equal(dupWbRes.code, 'DUPLICATE_WAYBILL');
+
+  // 10. Guardrail Scenario 2: Order-independent POS -> ATG merge preserves POS sales volumes
+  const posFirst = mod.parseCsvShiftExport(
+    mod.generateSamplePosExport('NAMOS', 'CSV', 'STN-ALPHA'),
+    'NAMOS',
+    { siteCode: 'STN-ALPHA' }
+  );
+  const atgSecond = mod.parseCsvShiftExport(
+    mod.generateSampleAtgOnlyExport('STN-ALPHA', 'SHF-AST-01'),
+    'GENERIC_CSV',
+    { siteCode: 'STN-ALPHA' }
+  );
+  const mergedOrderInd = mod.mergeShiftPayloadsOrderIndependent(posFirst, atgSecond);
+  assert.equal(
+    mergedOrderInd.fuelSalesByGrade.reduce((s, g) => s + g.posLitresSold, 0),
+    9000,
+    'Importing ATG after POS must preserve 9,000L POS fuel sales'
+  );
+  assert.equal(mergedOrderInd.tankReadings[0].closingAtgLitres, 19475);
+
+  // 11. Guardrail Scenario 3: Physical tank bounds & strapping table monotonicity validation
+  assert.throws(
+    () =>
+      mod.reconcileShift({
+        ...manualBreach,
+        tankReadings: [{ ...manualBreach.tankReadings[0], closingAtgLitres: -25 }],
+      }),
+    /INVALID_TANK_BOUNDS/
+  );
+  assert.throws(
+    () =>
+      mod.reconcileShift({
+        ...manualBreach,
+        tankReadings: [{ ...manualBreach.tankReadings[0], closingAtgLitres: 35000 }], // capacity is 30000
+      }),
+    /INVALID_TANK_BOUNDS/
+  );
+  const invertedStrapping = mod.parseAndValidateStrappingCsv('0,0\n500,5000\n900,3200\n1500,19000');
+  assert.equal(invertedStrapping.valid, false);
+  assert.ok(invertedStrapping.errors[0].includes('INVALID_STRAPPING_TABLE'));
+  assert.throws(
+    () =>
+      mod.convertDipMmToLitres(500, 30000, [
+        { mm: 0, litres: 0 },
+        { mm: 500, litres: 5000 },
+        { mm: 900, litres: 3200 },
+      ]),
+    /INVALID_STRAPPING_TABLE/
+  );
+
+  // 12. Guardrail Scenario 4: Decoupled shift handover vs variance investigation resolution
+  mod.clearWetstockAuditLedger();
+  const openedHandover = mod.closeShiftHandover({
+    siteCode: 'STN-ALPHA',
+    shiftId: 'SHF-AUDIT-01',
+    handoverClosedBy: 'Cashier 1',
+    assignedOwner: 'Sec 16.2 Site Lead',
+    varianceLitres: -185,
+    varianceValueLocal: -4162.5,
+    currency: 'ZAR',
+    hasOpenDiscrepancy: true,
+  });
+  assert.equal(openedHandover.auditEvent.eventType, 'VARIANCE_OPEN_INVESTIGATION');
+  assert.equal(openedHandover.record.followUpStatus, 'OPEN_INVESTIGATION');
+
+  const resolvedHandover = mod.resolveVarianceInvestigation(openedHandover.record.id, {
+    supervisorName: 'D. Tharmen',
+    rootCause: 'Thermal density offset verified',
+    correctiveAction: 'Calibration checked',
+  });
+  assert.equal(resolvedHandover.auditEvent.eventType, 'VARIANCE_RESOLVED');
+  assert.equal(resolvedHandover.record.followUpStatus, 'RESOLVED');
+
+  console.log('ALL DETERMINISTIC WETSTOCK, POS ADAPTER & GUARDRAIL ASSERTIONS PASSED!');
 } finally {
   if (fs.existsSync(tmpBundle)) {
     fs.unlinkSync(tmpBundle);

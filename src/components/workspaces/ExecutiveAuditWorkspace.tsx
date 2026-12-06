@@ -39,6 +39,11 @@ import {
   NonConformanceReport,
 } from '../../lib/ncrStore';
 import { getIssuedCertificates, IssuedCertificateRecord } from '../../lib/certificateStore';
+import {
+  getAuditEventTrail,
+  subscribeWetstockAuditLedger,
+  AuditEventLogEntry,
+} from '../../lib/wetstockAuditLedger';
 import { hashAuditSignature } from '../../popiActCompliance';
 import { NellyOHSAvatar } from '../NellyOHSAvatar';
 
@@ -80,6 +85,7 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
   const [ncrFilter, setNcrFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('ALL');
   const [closingNcrUser, setClosingNcrUser] = useState<string>('Section 16.2 OHS Manager');
   const [voiceState, setVoiceState] = useState(getNellyVoiceState);
+  const [auditEvents, setAuditEvents] = useState<AuditEventLogEntry[]>(() => getAuditEventTrail());
 
   const resolvedVoice = resolveMaleNeuralVoice(jurisdiction, lang);
   const isAuditVoicePlaying =
@@ -89,10 +95,12 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
     const u1 = subscribeTenantChange((t) => setActiveTenant(t));
     const u2 = subscribeNcrChange((list) => setNcrs(list));
     const u3 = subscribeNellyVoiceState(setVoiceState);
+    const u4 = subscribeWetstockAuditLedger((ledger) => setAuditEvents(ledger.events));
     return () => {
       u1();
       u2();
       u3();
+      u4();
     };
   }, []);
 
@@ -459,6 +467,28 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
               </div>
             ))}
           </div>
+
+          {auditEvents.length > 0 && (
+            <div
+              data-testid="exec-variance-audit-trail"
+              className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2 text-xs font-mono"
+            >
+              <div className="font-black text-amber-300 uppercase">
+                Decoupled Shift Handover &amp; Variance Investigation Trail ({auditEvents.length})
+              </div>
+              {auditEvents.slice(0, 8).map((ev) => (
+                <div key={ev.id} className="text-slate-200 flex flex-wrap justify-between gap-2">
+                  <span>
+                    <strong className={ev.eventType === 'VARIANCE_RESOLVED' ? 'text-emerald-300' : 'text-amber-300'}>
+                      {ev.eventType}
+                    </strong>{' '}
+                    — {ev.details}
+                  </span>
+                  <span className="text-slate-400">{ev.sha256Signature.slice(0, 12)}...</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

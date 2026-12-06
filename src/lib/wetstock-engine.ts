@@ -12,6 +12,7 @@
 
 import {
   CanonicalFuelGrade,
+  CanonicalTankReading,
   ShiftReconciliationPayload,
 } from './pos-ingestion-adapter';
 import { NonConformanceReport } from './ncrStore';
@@ -19,6 +20,154 @@ import { NonConformanceReport } from './ncrStore';
 export interface StrappingPoint {
   mm: number;
   litres: number;
+}
+
+export interface ValidationOutcome {
+  valid: boolean;
+  errors: string[];
+}
+
+export function validateStrappingTableMonotonicity(
+  table: StrappingPoint[]
+): ValidationOutcome {
+  const errors: string[] = [];
+  if (!Array.isArray(table) || table.length < 2) {
+    return {
+      valid: false,
+      errors: [
+        'INVALID_STRAPPING_TABLE: Calibration table must contain at least 2 (mm, litres) calibration rows.',
+      ],
+    };
+  }
+
+  for (let i = 0; i < table.length; i++) {
+    const pt = table[i];
+    if (
+      !pt ||
+      typeof pt.mm !== 'number' ||
+      typeof pt.litres !== 'number' ||
+      !Number.isFinite(pt.mm) ||
+      !Number.isFinite(pt.litres)
+    ) {
+      errors.push(
+        `INVALID_STRAPPING_TABLE: Row ${i + 1} has non-numeric dip height (mm) or volume (litres).`
+      );
+      continue;
+    }
+    if (pt.mm < 0 || pt.litres < 0) {
+      errors.push(
+        `INVALID_STRAPPING_TABLE: Row ${i + 1} (${pt.mm}mm -> ${pt.litres}L) cannot contain negative dip or volume values.`
+      );
+    }
+    if (i > 0) {
+      const prev = table[i - 1];
+      if (pt.mm <= prev.mm) {
+        errors.push(
+          `INVALID_STRAPPING_TABLE: Dip height must strictly increase (row ${i} is ${prev.mm}mm, row ${i + 1} is ${pt.mm}mm).`
+        );
+      }
+      if (pt.litres < prev.litres) {
+        errors.push(
+          `INVALID_STRAPPING_TABLE: Calibration volume is inverted at ${pt.mm}mm (${pt.litres}L < previous ${prev.litres}L at ${prev.mm}mm).`
+        );
+      }
+    }
+  }
+
+  return { valid: errors.length === 0, errors };
+}
+
+export function parseAndValidateStrappingCsv(csvText: string): {
+  valid: boolean;
+  table?: StrappingPoint[];
+  errors: string[];
+} {
+  const lines = String(csvText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith('#'));
+
+  const points: StrappingPoint[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const parts = lines[i].split(/[,\t;]+/).map((p) => p.trim());
+    if (parts.length < 2) continue;
+    const mm = Number(parts[0]);
+    const litres = Number(parts[1]);
+    // Skip header row cleanly
+    if (i === 0 && (Number.isNaN(mm) || Number.isNaN(litres))) {
+      continue;
+    }
+    if (!Number.isFinite(mm) || !Number.isFinite(litres)) {
+      return {
+        valid: false,
+        errors: [
+          `INVALID_STRAPPING_TABLE: Line ${i + 1} ("${lines[i]}") contains invalid numeric calibration values.`,
+        ],
+      };
+    }
+    points.push({ mm, litres });
+  }
+
+  const check = validateStrappingTableMonotonicity(points);
+  if (!check.valid) {
+    return { valid: false, errors: check.errors };
+  }
+  return { valid: true, table: points, errors: [] };
+}
+
+export function validateTankReadingBounds(tank: CanonicalTankReading): ValidationOutcome {
+  const errors: string[] = [];
+  const cap = tank.tankCapacityLitres;
+  if (typeof cap !== 'number' || !Number.isFinite(cap) || cap <= 0) {
+    errors.push(
+      `INVALID_TANK_BOUNDS: Tank ${tank.tankId} has invalid capacity (${cap}). Capacity must be > 0L.`
+    );
+    return { valid: false, errors };
+  }
+
+  const checkNonNegative = (label: string, val: number | undefined) => {
+    if (val === undefined) return;
+    if (!Number.isFinite(val) || val < 0) {
+      errors.push(
+        `INVALID_TANK_BOUNDS: Tank ${tank.tankId} ${label} cannot be negative (${val}).`
+      );
+    }
+  };
+
+  const checkWithinCap = (label: string, val: number | undefined) => {
+    if (val === undefined) return;
+    if (Number.isFinite(val) && val > cap) {
+      errors.push(
+        `INVALID_TANK_BOUNDS: Tank ${tank.tankId} ${label} (${val.toLocaleString()}L) exceeds configured tank capacity (${cap.toLocaleString()}L).`
+      );
+    }
+  };
+
+  checkNonNegative('opening stock', tank.openingLitres);
+  checkWithinCap('opening stock', tank.openingLitres);
+  checkNonNegative('delivery volume', tank.deliveryLitres);
+  checkWithinCap('delivery volume', tank.deliveryLitres);
+  checkNonNegative('closing ATG volume', tank.closingAtgLitres);
+  checkWithinCap('closing ATG volume', tank.closingAtgLitres);
+  checkNonNegative('closing manual dip volume', tank.closingManualDipLitres);
+  checkWithinCap('closing manual dip volume', tank.closingManualDipLitres);
+  checkNonNegative('closing manual dip mm', tank.closingManualDipMm);
+  checkNonNegative('water level mm', tank.waterLevelMm);
+
+  return { valid: errors.length === 0, errors };
+}
+
+export function validateTankReadingsBounds(
+  tanks: CanonicalTankReading[]
+): ValidationOutcome {
+  const errors: string[] = [];
+  for (const tk of tanks) {
+    const res = validateTankReadingBounds(tk);
+    if (!res.valid) {
+      errors.push(...res.errors);
+    }
+  }
+  return { valid: errors.length === 0, errors };
 }
 
 /**
@@ -78,7 +227,20 @@ export function convertDipMmToLitres(
   tankCapacityLitres = 30000,
   customTable?: StrappingPoint[]
 ): number {
-  if (dipMm <= 0) return 0;
+  if (!Number.isFinite(dipMm) || dipMm < 0) {
+    throw new Error(
+      `INVALID_TANK_BOUNDS: Physical dip height (${dipMm}mm) cannot be negative.`
+    );
+  }
+
+  if (customTable !== undefined) {
+    const tableCheck = validateStrappingTableMonotonicity(customTable);
+    if (!tableCheck.valid) {
+      throw new Error(tableCheck.errors[0]);
+    }
+  }
+
+  if (dipMm === 0) return 0;
 
   const availableCaps = Object.keys(TANK_STRAPPING_TABLES).map(Number);
   const nearestCap = availableCaps.reduce((prev, curr) =>
@@ -89,7 +251,8 @@ export function convertDipMmToLitres(
 
   const maxPoint = table[table.length - 1];
   if (dipMm >= maxPoint.mm) {
-    return Math.round(maxPoint.litres * scale * 10) / 10;
+    const capped = Math.round(maxPoint.litres * scale * 10) / 10;
+    return Math.min(capped, tankCapacityLitres);
   }
 
   for (let i = 0; i < table.length - 1; i++) {
@@ -98,7 +261,7 @@ export function convertDipMmToLitres(
     if (dipMm >= p1.mm && dipMm <= p2.mm) {
       const ratio = (dipMm - p1.mm) / Math.max(p2.mm - p1.mm, 1);
       const interpolated = p1.litres + ratio * (p2.litres - p1.litres);
-      return Math.round(interpolated * scale * 10) / 10;
+      return Math.min(Math.round(interpolated * scale * 10) / 10, tankCapacityLitres);
     }
   }
   return 0;
@@ -251,6 +414,21 @@ export interface TankerDeliveryBolResult {
 export function verifyTankerDeliveryBol(
   input: TankerDeliveryBolInput
 ): TankerDeliveryBolResult {
+  const boundsErrors: string[] = [];
+  if (input.preDropLitres < 0 || input.preDropLitres > input.tankCapacityLitres) {
+    boundsErrors.push(
+      `INVALID_TANK_BOUNDS: Pre-drop volume (${input.preDropLitres}L) must be between 0 and ${input.tankCapacityLitres}L.`
+    );
+  }
+  if (input.postDropLitres < 0 || input.postDropLitres > input.tankCapacityLitres) {
+    boundsErrors.push(
+      `INVALID_TANK_BOUNDS: Post-drop volume (${input.postDropLitres}L) must be between 0 and ${input.tankCapacityLitres}L.`
+    );
+  }
+  if (input.bolLitres < 0) {
+    boundsErrors.push(`INVALID_TANK_BOUNDS: BOL volume (${input.bolLitres}L) cannot be negative.`);
+  }
+
   const safetyGate = evaluatePreOffloadSafetyGate({
     tankId: input.tankId,
     tankGrade: input.fuelGrade,
@@ -263,6 +441,11 @@ export function verifyTankerDeliveryBol(
     fireExtinguishersPositioned: input.safetyGate.fireExtinguishersPositioned,
     drainIsolationClosed: input.safetyGate.drainIsolationClosed,
   });
+
+  if (boundsErrors.length > 0) {
+    safetyGate.blockingReasons.unshift(...boundsErrors);
+    safetyGate.passed = false;
+  }
 
   const bol15 = compensateVolumeTo15C(input.bolLitres, input.bolTemperatureC, input.fuelGrade);
   const receivedObservedLitres =
@@ -406,6 +589,11 @@ export function reconcileShift(
     cashToleranceLocal?: number;
   }
 ): ShiftReconciliationReport {
+  const boundsCheck = validateTankReadingsBounds(payload.tankReadings);
+  if (!boundsCheck.valid) {
+    throw new Error(boundsCheck.errors.join(' '));
+  }
+
   const dailyTolPct = options?.dailyVarianceTolerancePct ?? 0.5;
   const rolling30TolPct = options?.rolling30DayTolerancePct ?? 1.0;
   const cashTolLocal = options?.cashToleranceLocal ?? 50;

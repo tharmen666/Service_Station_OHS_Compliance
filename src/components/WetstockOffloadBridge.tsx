@@ -27,6 +27,11 @@ import {
   EAST_AFRICA_PRESETS, 
   KISWAHILI_REGIONAL_TRANSLATIONS 
 } from '../data/eastAfricaConfig';
+import {
+  closeShiftHandover,
+  hasRecordedWaybill,
+  recordWaybills,
+} from '../lib/wetstockAuditLedger';
 
 export interface WetstockOffloadBridgeProps {
   lang?: Language;
@@ -124,6 +129,8 @@ export const WetstockOffloadBridge: React.FC<WetstockOffloadBridgeProps> = ({
   ]);
 
   const [auditSuccessBanner, setAuditSuccessBanner] = useState<string | null>(null);
+  const [offloadGuardrailError, setOffloadGuardrailError] = useState<string | null>(null);
+  const [atgSyncDipInput, setAtgSyncDipInput] = useState<number>(36060);
 
   // Tank metadata
   const tanks = {
@@ -159,18 +166,64 @@ export const WetstockOffloadBridge: React.FC<WetstockOffloadBridgeProps> = ({
     };
   }, [openingDip, waybillLitres, pumpSalesDuringDrop, spillLitres, closingDip, currentJurisdiction]);
 
+  const handleApplyAtgUpdatePreservingSales = () => {
+    setOffloadGuardrailError(null);
+    const cap = tanks[selectedTank].capacity;
+    if (atgSyncDipInput < 0 || atgSyncDipInput > cap) {
+      setOffloadGuardrailError(
+        `INVALID_TANK_BOUNDS: ATG closing dip (${atgSyncDipInput.toLocaleString()}L) must be between 0L and ${cap.toLocaleString()}L capacity for ${selectedTank}.`
+      );
+      return;
+    }
+    // Only updates closingDip from ATG probe while strictly preserving existing pumpSalesDuringDrop
+    setClosingDip(atgSyncDipInput);
+    setAuditSuccessBanner(
+      `ATG closing reading (${atgSyncDipInput.toLocaleString()}L) applied for ${selectedTank} — existing pump sales during drop (${pumpSalesDuringDrop}L) preserved.`
+    );
+    setTimeout(() => setAuditSuccessBanner(null), 5000);
+  };
+
   const handleCommitAudit = () => {
+    setOffloadGuardrailError(null);
     if (!isInterlockComplete) {
       alert('SAFETY GATE LOCKED: You must verify all 5 RSD 26 safety interlocks before committing offload audit to the ledger.');
       return;
     }
+
+    const cap = tanks[selectedTank].capacity;
+    if (
+      openingDip < 0 ||
+      openingDip > cap ||
+      closingDip < 0 ||
+      closingDip > cap ||
+      waybillLitres <= 0
+    ) {
+      setOffloadGuardrailError(
+        `INVALID_TANK_BOUNDS: Dip readings (Open=${openingDip}L, Close=${closingDip}L) must be within [0, ${cap.toLocaleString()}L] and Waybill volume must be positive.`
+      );
+      return;
+    }
+
+    const cleanWaybill = waybillRef.trim();
+    const duplicateInTable = committedAudits.some(
+      (a) => a.waybillRef.trim().toUpperCase() === cleanWaybill.toUpperCase()
+    );
+    const duplicateInLedger = hasRecordedWaybill(currentJurisdiction.siteCode, cleanWaybill);
+    if (!cleanWaybill || duplicateInTable || duplicateInLedger) {
+      setOffloadGuardrailError(
+        `DUPLICATE_WAYBILL: Waybill / BOL "${cleanWaybill || '(empty)'}" is already committed for station ${currentJurisdiction.siteCode}. Duplicate deliveries are hard-blocked to prevent stock inflation.`
+      );
+      return;
+    }
+
+    recordWaybills(currentJurisdiction.siteCode, [cleanWaybill], `DROP-${selectedTank}`);
 
     const newAudit: CommittedOffloadAudit = {
       id: `AUD-${jurisdiction}-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
       tankId: selectedTank,
       fuelGrade: tanks[selectedTank].name,
-      waybillRef,
+      waybillRef: cleanWaybill,
       sealRef,
       openingDip,
       waybillLitres,
@@ -187,6 +240,19 @@ export const WetstockOffloadBridge: React.FC<WetstockOffloadBridgeProps> = ({
     };
 
     setCommittedAudits([newAudit, ...committedAudits]);
+    if (calculations.isShrinkageCritical) {
+      closeShiftHandover({
+        siteCode: currentJurisdiction.siteCode,
+        shiftId: cleanWaybill,
+        handoverClosedBy: 'Offload Receiving Supervisor',
+        assignedOwner: 'Section 16.2 Wetstock Lead',
+        varianceLitres: calculations.varianceLitres,
+        varianceValueLocal: Math.round(calculations.varianceLitres * 22.5 * 100) / 100,
+        currency: currentJurisdiction.currency,
+        hasOpenDiscrepancy: true,
+        notes: `Tanker offload discrepancy on ${selectedTank} (${cleanWaybill})`,
+      });
+    }
     setAuditSuccessBanner(`Reconciliation audit #${newAudit.id} successfully locked to Human-In-The-Loop ledger with ${currentJurisdiction.fiscalSystem} verification.`);
     setTimeout(() => setAuditSuccessBanner(null), 6000);
   };
@@ -256,6 +322,17 @@ export const WetstockOffloadBridge: React.FC<WetstockOffloadBridgeProps> = ({
           </div>
         </div>
       </div>
+
+      {offloadGuardrailError && (
+        <div
+          role="alert"
+          data-testid="offload-guardrail-error"
+          className="p-4 rounded-2xl bg-rose-950/60 border border-rose-500 text-rose-200 text-xs font-bold flex items-center gap-2"
+        >
+          <AlertOctagon className="w-5 h-5 text-rose-400 flex-shrink-0" />
+          <span>{offloadGuardrailError}</span>
+        </div>
+      )}
 
       {auditSuccessBanner && (
         <div className="p-4 rounded-2xl bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-xs font-bold flex items-center gap-2 animate-fadeIn">
@@ -461,6 +538,31 @@ export const WetstockOffloadBridge: React.FC<WetstockOffloadBridgeProps> = ({
                 onChange={(e) => setClosingDip(Number(e.target.value) || 0)}
                 className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-cyan-300 font-mono font-bold text-xs focus:outline-none focus:border-cyan-400"
               />
+            </div>
+
+            {/* ATG Update Probe Import (Order-Independent: Preserves Pump Sales) */}
+            <div className="sm:col-span-2 p-3 rounded-2xl bg-slate-950 border border-cyan-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <Gauge className="w-4 h-4 text-cyan-400 flex-shrink-0" />
+                <span className="font-bold text-slate-200">Import Late ATG Closing Dip (Preserves Pump Sales):</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  data-testid="offload-atg-sync-input"
+                  value={atgSyncDipInput}
+                  onChange={(e) => setAtgSyncDipInput(Number(e.target.value))}
+                  className="w-28 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-cyan-300 font-mono font-bold"
+                />
+                <button
+                  type="button"
+                  data-testid="offload-atg-sync-btn"
+                  onClick={handleApplyAtgUpdatePreservingSales}
+                  className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-black transition"
+                >
+                  Apply ATG Dip
+                </button>
+              </div>
             </div>
 
           </div>
