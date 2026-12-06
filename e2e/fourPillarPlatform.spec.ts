@@ -98,9 +98,17 @@ test.describe('4-Pillar Enterprise Service Station Compliance Platform', () => {
     await page.getByTestId('r638-log-temp-btn').click();
     await expect(page.getByTestId('r638-temp-feedback')).toContainText('BREACH LOGGED');
 
+    // Verify Nelly Male OHS Officer Avatar renders in header, Executive Audit, 3D Academy, and AI chat
+    await expect(page.getByTestId('open-nelly-btn').getByTestId('nelly-ohs-avatar')).toBeVisible();
+    await page.getByTestId('open-nelly-btn').click();
+    await expect(page.getByTestId('nelly-ai-window').getByTestId('nelly-ohs-avatar')).toBeVisible();
+    await page.getByRole('button', { name: 'Close Nelly Window' }).click();
+
     // Verify 3D Interactive Forecourt Player renders, shows plastic spade & hard broom spark rule on Step 6, and locks/unlocks certificate gate
     await page.getByTestId('shop-subtab-videoAcademy').click();
     await expect(page.getByTestId('forecourt-3d-player')).toBeVisible();
+    await expect(page.getByTestId('nelly-completion-summary-card').getByTestId('nelly-ohs-avatar')).toBeVisible();
+    await expect(page.getByTestId('nelly-4step-guide')).toBeVisible();
     await page.getByTestId('3d-step-chip-6').click();
     await expect(page.getByTestId('hotspot-plastic-spade-broom')).toBeVisible();
     await expect(page.getByTestId('selected-hotspot-detail')).toContainText('friction sparks');
@@ -135,6 +143,99 @@ test.describe('4-Pillar Enterprise Service Station Compliance Platform', () => {
 
     await page.getByTestId('exec-header-3d-tour-btn').click();
     await expect(page.getByTestId('executive-tour-overlay')).toBeVisible();
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('4. Live Male-Only Edge Neural TTS (/api/tts), Docked Briefing Bar & Country-Language Auto-Reset', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error' && !msg.text().includes('fonts.gstatic.com')) {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+
+    // 1. Verify docked Nelly Voice Briefing Bar renders with male neural voice badge
+    await expect(page.getByTestId('nelly-voice-briefing-bar')).toBeVisible();
+    await expect(page.getByTestId('active-neural-voice-badge')).toContainText('en-ZA-LukeNeural');
+
+    // 2. Verify country switch auto-resets unsupported language (ZA+ZU -> GH resets to EN)
+    await page.getByTestId('lang-btn-ZU').click();
+    await expect(page.locator('header')).toContainText('Ithebulethi Yezokuphepha Egaraji');
+
+    await page.getByTestId('jurisdiction-btn-GH').click();
+    await expect(page.getByTestId('active-neural-voice-badge')).toContainText('en-NG-AbeoNeural');
+    await expect(page.getByTestId('lang-btn-ZU')).toHaveCount(0);
+    await expect(page.getByTestId('lang-btn-EN')).toBeVisible();
+    await expect(page.locator('header')).toContainText('Service Station Compliance Tablet');
+
+    // Switch to KE -> EN and SW supported
+    await page.getByTestId('jurisdiction-btn-KE').click();
+    await expect(page.getByTestId('active-neural-voice-badge')).toContainText('en-KE-ChilembaNeural');
+    await expect(page.getByTestId('lang-btn-SW')).toBeVisible();
+    await page.getByTestId('lang-btn-SW').click();
+    await expect(page.getByTestId('active-neural-voice-badge')).toContainText('sw-KE-RafikiNeural');
+
+    // Return to ZA + EN and check zero horizontal overflow
+    await page.getByTestId('jurisdiction-btn-ZA').click();
+    await page.getByTestId('lang-btn-EN').click();
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+      );
+      expect(overflow).toBe(false);
+    }
+
+    // 3. Verify live /api/tts GET + POST endpoints (ZA/en, KE/sw, GH, and female override)
+    const getRes = await page.request.get('/api/tts');
+    expect(getRes.status()).toBe(200);
+    const meta = await getRes.json();
+    expect(meta.ok).toBe(true);
+    expect(meta.maleOnly).toBe(true);
+    expect(meta.defaultVoice).toBe('en-ZA-LukeNeural');
+
+    const zaRes = await page.request.post('/api/tts', {
+      data: { text: 'Safety check for South Africa.', countryCode: 'ZA', lang: 'en' },
+    });
+    expect(zaRes.status()).toBe(200);
+    expect(zaRes.headers()['content-type']).toContain('audio/mpeg');
+    expect(zaRes.headers()['x-nelly-voice']).toBe('en-ZA-LukeNeural');
+    expect((await zaRes.body()).byteLength).toBeGreaterThan(500);
+
+    const keRes = await page.request.post('/api/tts', {
+      data: { text: 'Ukaguzi wa usalama Kenya.', countryCode: 'KE', lang: 'sw' },
+    });
+    expect(keRes.status()).toBe(200);
+    expect(keRes.headers()['content-type']).toContain('audio/mpeg');
+    expect(keRes.headers()['x-nelly-voice']).toBe('sw-KE-RafikiNeural');
+    expect((await keRes.body()).byteLength).toBeGreaterThan(500);
+
+    const ghRes = await page.request.post('/api/tts', {
+      data: { text: 'Safety check for Ghana.', countryCode: 'GH', lang: 'en' },
+    });
+    expect(ghRes.status()).toBe(200);
+    expect(ghRes.headers()['content-type']).toContain('audio/mpeg');
+    expect(ghRes.headers()['x-nelly-voice']).toBe('en-NG-AbeoNeural');
+    expect((await ghRes.body()).byteLength).toBeGreaterThan(500);
+
+    const femaleOverrideRes = await page.request.post('/api/tts', {
+      data: {
+        text: 'Female override enforcement check.',
+        countryCode: 'ZA',
+        lang: 'en',
+        voiceId: 'en-ZA-LeahNeural',
+      },
+    });
+    expect(femaleOverrideRes.status()).toBe(200);
+    expect(femaleOverrideRes.headers()['content-type']).toContain('audio/mpeg');
+    expect(femaleOverrideRes.headers()['x-nelly-voice']).toBe('en-ZA-LukeNeural');
+    expect((await femaleOverrideRes.body()).byteLength).toBeGreaterThan(500);
+
     expect(consoleErrors).toEqual([]);
   });
 });

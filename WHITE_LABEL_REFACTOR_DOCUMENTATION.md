@@ -114,7 +114,7 @@ Provides deterministic statutory advisory and auditory guidance across all opera
   - Registers `window.speechSynthesis.onvoiceschanged` listeners to eliminate zero-voice empty arrays in Chromium/Safari.
   - Implements a 60ms delay post-`cancel()` and unpauses stuck queues via `window.speechSynthesis.resume()`.
   - Maintains `activeUtteranceRef` to prevent premature JavaScript garbage collection during active audio streaming.
-  - Automatic female voice cascade priority: Rachel -> Microsoft Jenny -> Microsoft Zira -> Microsoft Aria -> Samantha -> Victoria -> Karen -> Google UK English Female.
+  - Automatic male-only Edge Neural TTS (`/api/tts`) anchored on `en-ZA-LukeNeural` with regional male voices (`zu-ZA-ThembaNeural`, `af-ZA-WillemNeural`, `en-KE-ChilembaNeural`, `sw-KE-RafikiNeural`, `en-TZ-ElimuNeural`, `sw-TZ-DaudiNeural`, `en-NG-AbeoNeural`) and female-voice-hardened offline Web Speech fallback.
 - **User Audio Controls**:
   - Auto-speech trigger upon opening the modal.
   - Inline `🔊 Speak` button on every message bubble for on-demand replay.

@@ -17,6 +17,15 @@ import {
 } from 'lucide-react';
 import { switchTenantBrand } from '../multiTenantConfig';
 import { queryNellyBackend, NellyCitation, NellyCcpStatus } from '../services/nellyClient';
+import { NellyOHSAvatar } from './NellyOHSAvatar';
+import { JurisdictionCode } from '../data/eastAfricaConfig';
+import {
+  getNellyVoiceState,
+  resolveMaleNeuralVoice,
+  speakNellyNeural,
+  stopNellyNarration,
+  subscribeNellyVoiceState,
+} from '../lib/neuralVoiceEngine';
 
 interface NellyMessage {
   sender: 'nelly' | 'user';
@@ -30,6 +39,7 @@ interface NellyAIAgentWindowProps {
   isOpen: boolean;
   onClose: () => void;
   lang: Language;
+  jurisdiction?: JurisdictionCode;
   onTriggerBrandSwitch?: (brandId: string) => void;
   onOpenGearModal?: () => void;
 }
@@ -37,16 +47,18 @@ interface NellyAIAgentWindowProps {
 export const NellyAIAgentWindow: React.FC<NellyAIAgentWindowProps> = ({
   isOpen,
   onClose,
+  lang,
+  jurisdiction = 'ZA',
   onOpenGearModal,
 }) => {
-  const [isMinimized, setIsMinimized] = useState<boolean>(false);
+  const [isCompactDrawer, setIsCompactDrawer] = useState<boolean>(false);
   const [isVoiceActive, setIsVoiceActive] = useState<boolean>(true);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
   const [inputQuery, setInputQuery] = useState<string>('');
   const [ccpInputCelsius, setCcpInputCelsius] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+
+  const resolvedVoice = resolveMaleNeuralVoice(jurisdiction, lang);
 
   const initialGreeting =
     'Hello! I am Nelly, your OHS & retail compliance guide. Ask me about forecourt safety, PPE, ESD evacuation, fuel spills, tanker offloading, employee rights, or R638 food temperature rules. Answers cite South African regulatory clauses. Verify before acting.';
@@ -66,72 +78,31 @@ export const NellyAIAgentWindow: React.FC<NellyAIAgentWindowProps> = ({
   }, [chatMessages]);
 
   useEffect(() => {
-    if (!('speechSynthesis' in window)) return;
-    const loadVoices = () => {
-      const avail = window.speechSynthesis.getVoices();
-      if (avail && avail.length > 0) setVoices(avail);
-    };
-    loadVoices();
-    window.speechSynthesis.onvoiceschanged = loadVoices;
-    return () => {
-      if ('speechSynthesis' in window) window.speechSynthesis.onvoiceschanged = null;
-    };
+    return subscribeNellyVoiceState((state) => {
+      setIsSpeaking(state.isSpeaking && state.activeSourceId === 'nelly-qa-drawer');
+    });
   }, []);
 
-  const speakText = (text: string, langCode: string = 'en-ZA') => {
-    if (!isVoiceActive || !('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-
-    setTimeout(() => {
-      try {
-        if (!('speechSynthesis' in window)) return;
-        if (window.speechSynthesis.paused) window.speechSynthesis.resume();
-
-        const utterance = new SpeechSynthesisUtterance(text);
-        activeUtteranceRef.current = utterance;
-
-        const currentVoices = voices.length > 0 ? voices : window.speechSynthesis.getVoices();
-        const matchedVoice =
-          currentVoices.find((v) => v.lang.toLowerCase().startsWith('en-za')) ||
-          currentVoices.find((v) => v.name.toLowerCase().includes('female')) ||
-          currentVoices.find((v) => v.lang.startsWith(langCode.slice(0, 2).toLowerCase())) ||
-          currentVoices[0];
-
-        if (matchedVoice) {
-          utterance.voice = matchedVoice;
-          utterance.lang = matchedVoice.lang;
-        } else {
-          utterance.lang = 'en-ZA';
-        }
-
-        utterance.rate = 1.0;
-        utterance.onstart = () => setIsSpeaking(true);
-        utterance.onend = () => {
-          setIsSpeaking(false);
-          activeUtteranceRef.current = null;
-        };
-        utterance.onerror = () => {
-          setIsSpeaking(false);
-          activeUtteranceRef.current = null;
-        };
-
-        window.speechSynthesis.speak(utterance);
-      } catch {
-        setIsSpeaking(false);
-      }
-    }, 60);
+  const speakText = async (text: string) => {
+    if (!isVoiceActive) return;
+    await speakNellyNeural({
+      text,
+      countryCode: jurisdiction,
+      lang,
+      sourceId: 'nelly-qa-drawer',
+    });
   };
 
   useEffect(() => {
-    if (!isOpen && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+    if (!isOpen && getNellyVoiceState().activeSourceId === 'nelly-qa-drawer') {
+      stopNellyNarration();
       setIsSpeaking(false);
     }
   }, [isOpen]);
 
   const toggleVoice = () => {
     if (isVoiceActive) {
-      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      stopNellyNarration();
       setIsSpeaking(false);
       setIsVoiceActive(false);
     } else {
@@ -165,7 +136,7 @@ export const NellyAIAgentWindow: React.FC<NellyAIAgentWindowProps> = ({
           ccpStatus: response.ccpStatus,
         },
       ]);
-      speakText(response.reply);
+      void speakText(response.reply);
     } catch {
       const errText = "I don't have an approved source for this. Please check with your OHS officer";
       setChatMessages((prev) => [
@@ -210,77 +181,78 @@ export const NellyAIAgentWindow: React.FC<NellyAIAgentWindowProps> = ({
 
   return (
     <div
-      data-testid="nelly-ai-window"
-      className={`fixed z-50 transition-all duration-300 ${
-        isMinimized
-          ? 'bottom-6 right-6 w-72 bg-slate-900 border-2 border-purple-500/60 rounded-2xl shadow-2xl p-3'
-          : 'bottom-4 right-4 md:bottom-6 md:right-6 w-[94vw] max-w-md h-[600px] max-h-[86vh] bg-slate-900/95 border-2 border-purple-500/50 rounded-3xl shadow-2xl backdrop-blur-xl flex flex-col font-sans'
-      }`}
+      className="fixed inset-0 z-50 flex justify-end bg-slate-950/75 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Nelly OHS Guide Drawer"
     >
-      {/* Window Header */}
-      <div className="p-4 bg-slate-950/90 border-b border-slate-800 rounded-t-3xl flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="relative">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-purple-600 via-indigo-600 to-amber-500 p-0.5 shadow-lg shadow-purple-950/60">
-              <div className="w-full h-full bg-slate-950 rounded-[14px] flex items-center justify-center">
-                <Bot className="w-5 h-5 text-purple-300" />
+      <div
+        data-testid="nelly-ai-window"
+        className={`h-full bg-slate-900 border-l-2 border-purple-500/50 shadow-2xl flex flex-col font-sans transition-all duration-300 ${
+          isCompactDrawer ? 'w-full max-w-sm' : 'w-full max-w-md'
+        }`}
+      >
+        {/* Window Header */}
+        <div className="p-4 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between">
+          <div className="flex items-center gap-3 min-w-0">
+            <NellyOHSAvatar size="md" isSpeaking={isSpeaking} />
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h3 className="text-sm font-black text-white leading-none">Nelly OHS Guide</h3>
+                <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 text-[10px] font-bold border border-purple-500/30">
+                  OHS Officer
+                </span>
               </div>
+              <p
+                data-testid="nelly-drawer-voice-label"
+                className="text-[11px] text-slate-300 mt-0.5 font-mono truncate"
+              >
+                {isSpeaking
+                  ? `Speaking (${resolvedVoice.voiceId})...`
+                  : `Neural Male · ${resolvedVoice.voiceId}`}
+              </p>
             </div>
-            {isSpeaking && (
-              <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-slate-950 animate-ping" />
-            )}
           </div>
 
-          <div>
-            <div className="flex items-center gap-1.5">
-              <h3 className="text-sm font-black text-white leading-none">Nelly OHS Guide</h3>
-              <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 text-[10px] font-bold border border-purple-500/30">
-                Source-Grounded
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-300 mt-0.5 font-mono">T=0.0 Retrieval Mode</p>
+          {/* Action Controls */}
+          <div className="flex items-center gap-1 flex-shrink-0">
+            <button
+              onClick={toggleVoice}
+              aria-label={isVoiceActive ? 'Mute Nelly Voice' : 'Enable Nelly Voice'}
+              className={`p-2 rounded-xl text-xs font-bold transition flex items-center gap-1 ${
+                isVoiceActive
+                  ? 'bg-purple-600/30 text-purple-200 border border-purple-500/40'
+                  : 'bg-slate-800 text-slate-300'
+              }`}
+              title={isVoiceActive ? 'Voice is ON (Click to Mute)' : 'Voice is MUTED (Click to Enable)'}
+            >
+              {isVoiceActive ? (
+                <Volume2 className="w-4 h-4 text-purple-300" />
+              ) : (
+                <VolumeX className="w-4 h-4 text-slate-400" />
+              )}
+            </button>
+
+            <button
+              onClick={() => setIsCompactDrawer(!isCompactDrawer)}
+              aria-label={isCompactDrawer ? 'Expand Nelly Drawer' : 'Compact Nelly Drawer'}
+              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
+            >
+              {isCompactDrawer ? <Maximize2 className="w-4 h-4" /> : <Minimize2 className="w-4 h-4" />}
+            </button>
+
+            <button
+              onClick={onClose}
+              aria-label="Close Nelly Window"
+              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
-        {/* Action Controls */}
-        <div className="flex items-center gap-1">
-          <button
-            onClick={toggleVoice}
-            aria-label={isVoiceActive ? 'Mute Nelly Voice' : 'Enable Nelly Voice'}
-            className={`p-2 rounded-xl text-xs font-bold transition flex items-center gap-1 ${
-              isVoiceActive
-                ? 'bg-purple-600/30 text-purple-200 border border-purple-500/40'
-                : 'bg-slate-800 text-slate-300'
-            }`}
-            title={isVoiceActive ? 'Voice is ON (Click to Mute)' : 'Voice is MUTED (Click to Enable)'}
-          >
-            {isVoiceActive ? (
-              <Volume2 className="w-4 h-4 text-purple-300" />
-            ) : (
-              <VolumeX className="w-4 h-4 text-slate-400" />
-            )}
-          </button>
-
-          <button
-            onClick={() => setIsMinimized(!isMinimized)}
-            aria-label={isMinimized ? 'Maximize Nelly Window' : 'Minimize Nelly Window'}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
-          >
-            {isMinimized ? <Maximize2 className="w-4 h-4" /> : <Minimize2 className="w-4 h-4" />}
-          </button>
-
-          <button
-            onClick={onClose}
-            aria-label="Close Nelly Window"
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      {!isMinimized && (
-        <>
+        <div className="flex-1 min-h-0 flex flex-col">
           {/* Guidance Disclaimer & South African Frameworks Banner */}
           <div className="px-4 py-2.5 bg-slate-950 border-b border-slate-800/80 space-y-1.5">
             <div className="flex items-center justify-between">
@@ -437,12 +409,12 @@ export const NellyAIAgentWindow: React.FC<NellyAIAgentWindowProps> = ({
                     {msg.sender === 'nelly' ? (
                       <button
                         type="button"
-                        onClick={() => speakText(msg.text)}
+                        onClick={() => void speakText(msg.text)}
                         aria-label="Speak this response"
                         className="inline-flex items-center gap-1 text-[10px] text-purple-300 hover:text-purple-200 font-bold px-1.5 py-0.5 rounded hover:bg-purple-900/40 transition"
                       >
                         <Volume2 className="w-3 h-3 text-purple-300" />
-                        <span>Speak</span>
+                        <span>Speak ({resolvedVoice.voiceId})</span>
                       </button>
                     ) : (
                       <span />
@@ -470,7 +442,7 @@ export const NellyAIAgentWindow: React.FC<NellyAIAgentWindowProps> = ({
           {/* Input Form Bar */}
           <form
             onSubmit={handleSendMessage}
-            className="p-3 bg-slate-950 border-t border-slate-800 flex items-center gap-2 rounded-b-3xl"
+            className="p-3 bg-slate-950 border-t border-slate-800 flex items-center gap-2"
           >
             <input
               type="text"
@@ -491,8 +463,8 @@ export const NellyAIAgentWindow: React.FC<NellyAIAgentWindowProps> = ({
               <Send className="w-4 h-4" />
             </button>
           </form>
-        </>
-      )}
+        </div>
+      </div>
     </div>
   );
 };

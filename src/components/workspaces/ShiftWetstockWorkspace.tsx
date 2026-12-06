@@ -10,8 +10,18 @@ import {
   FileSpreadsheet,
   GitMerge,
   ShieldAlert,
+  Volume2,
+  Square,
 } from 'lucide-react';
 import { Language } from '../../data/translations';
+import { JurisdictionCode } from '../../data/eastAfricaConfig';
+import {
+  getNellyVoiceState,
+  resolveMaleNeuralVoice,
+  speakNellyNeural,
+  stopNellyNarration,
+  subscribeNellyVoiceState,
+} from '../../lib/neuralVoiceEngine';
 import { DualModeWetstockPanel } from '../DualModeWetstockPanel';
 import { WetstockManagementModule } from '../WetstockManagementModule';
 import { getActiveTenant } from '../../multiTenantConfig';
@@ -34,6 +44,7 @@ export type ShiftWetstockSubTab = 'shiftCashUp' | 'posImport' | 'varianceEngine'
 
 interface ShiftWetstockWorkspaceProps {
   lang: Language;
+  jurisdiction?: JurisdictionCode;
   activeSubTab: ShiftWetstockSubTab;
   onSubTabChange: (sub: ShiftWetstockSubTab) => void;
   onNavigateTarget: (target: string) => void;
@@ -43,6 +54,7 @@ interface ShiftWetstockWorkspaceProps {
 
 export const ShiftWetstockWorkspace: React.FC<ShiftWetstockWorkspaceProps> = ({
   lang,
+  jurisdiction = 'ZA',
   activeSubTab,
   onSubTabChange,
   onNavigateTarget,
@@ -50,6 +62,14 @@ export const ShiftWetstockWorkspace: React.FC<ShiftWetstockWorkspaceProps> = ({
   onOpenCertModal,
 }) => {
   const tenant = getActiveTenant();
+  const [voiceState, setVoiceState] = useState(getNellyVoiceState);
+  const resolvedVoice = resolveMaleNeuralVoice(jurisdiction, lang);
+  const isWetstockSpeaking =
+    voiceState.isSpeaking && voiceState.activeSourceId === 'pillar2-wetstock-brief';
+
+  useEffect(() => {
+    return subscribeNellyVoiceState(setVoiceState);
+  }, []);
 
   // POS Plug-In Adapter state
   const [selectedVendor, setSelectedVendor] = useState<PosVendorId>(
@@ -256,6 +276,22 @@ export const ShiftWetstockWorkspace: React.FC<ShiftWetstockWorkspaceProps> = ({
     }
   };
 
+  const handleToggleWetstockVoice = () => {
+    if (isWetstockSpeaking) {
+      stopNellyNarration();
+      return;
+    }
+    const varianceMsg = reconReport
+      ? `Latest reconciliation status is ${reconReport.overallStatus} with ${reconReport.generatedNcrs.length} NCR alerts.`
+      : 'Run the universal POS ingestion adapter or manual quick entry to compute daily wetstock variance and 30-day SIR drift.';
+    void speakNellyNeural({
+      text: `Shift Cash-Up and Wetstock briefing for ${tenant.stationName}. Connector mode is ${selectedVendor}. ${varianceMsg}`,
+      countryCode: jurisdiction,
+      lang,
+      sourceId: 'pillar2-wetstock-brief',
+    });
+  };
+
   return (
     <div className="space-y-6" data-testid="pillar-workspace-shift-wetstock">
       {/* Sub-navigation */}
@@ -286,9 +322,33 @@ export const ShiftWetstockWorkspace: React.FC<ShiftWetstockWorkspaceProps> = ({
           })}
         </div>
 
-        <span className="text-xs font-mono text-amber-300 px-3">
-          Pillar 2 • Shift Cash-Up &amp; Wetstock ({tenant.siteCode})
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="pillar2-voice-brief-btn"
+            onClick={handleToggleWetstockVoice}
+            className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition ${
+              isWetstockSpeaking
+                ? 'bg-rose-600 text-white'
+                : 'bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40'
+            }`}
+          >
+            {isWetstockSpeaking ? (
+              <>
+                <Square className="w-3.5 h-3.5 fill-current" />
+                <span>Stop Briefing</span>
+              </>
+            ) : (
+              <>
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>Wetstock Brief ({resolvedVoice.voiceId})</span>
+              </>
+            )}
+          </button>
+          <span className="text-xs font-mono text-amber-300 px-2">
+            Pillar 2 • Shift Cash-Up &amp; Wetstock ({tenant.siteCode})
+          </span>
+        </div>
       </div>
 
       {activeSubTab === 'shiftCashUp' && (

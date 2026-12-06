@@ -16,12 +16,24 @@ import {
   Download,
   HeartPulse,
   RotateCcw,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { downloadStatutoryPdf } from '../lib/pdfGenerator';
 import { EXECUTIVE_DEMO_SRC } from './ExecutiveDemoModal';
+import { JurisdictionCode } from '../data/eastAfricaConfig';
+import { getSupportedAppLanguagesForCountry } from '../nelly-localization-engine';
+import {
+  getNellyVoiceState,
+  resolveMaleNeuralVoice,
+  speakNellyNeural,
+  stopNellyNarration,
+  subscribeNellyVoiceState,
+} from '../lib/neuralVoiceEngine';
 
 interface DemoVideoTabProps {
   lang: Language;
+  jurisdiction?: JurisdictionCode;
   onNavigateTab?: (
     tab: 'evacuation' | 'spill' | 'customer' | 'fire' | 'quiz' | 'firstResponder' | 'refresher'
   ) => void;
@@ -30,19 +42,40 @@ interface DemoVideoTabProps {
 
 export const DemoVideoTab: React.FC<DemoVideoTabProps> = ({
   lang,
+  jurisdiction = 'ZA',
   onNavigateTab,
   onOpenCertModal,
 }) => {
   const t = translations[lang];
   const chapters = t.chaptersList;
+  const supportedVoiceLangs = getSupportedAppLanguagesForCountry(jurisdiction);
 
   const [activeChapterIndex, setActiveChapterIndex] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [voiceLang, setVoiceLang] = useState<Language>(lang);
+  const [isSpeakingChapter, setIsSpeakingChapter] = useState<boolean>(false);
+
+  const resolvedVoice = resolveMaleNeuralVoice(jurisdiction, voiceLang);
 
   useEffect(() => {
-    setVoiceLang(lang);
-  }, [lang]);
+    if (supportedVoiceLangs.includes(lang)) {
+      setVoiceLang(lang);
+    } else {
+      setVoiceLang(supportedVoiceLangs[0] || 'EN');
+    }
+  }, [lang, jurisdiction]);
+
+  useEffect(() => {
+    const unsub = subscribeNellyVoiceState((state) => {
+      setIsSpeakingChapter(state.isSpeaking && state.activeSourceId === 'demo-video-tab');
+    });
+    return () => {
+      unsub();
+      if (getNellyVoiceState().activeSourceId === 'demo-video-tab') {
+        stopNellyNarration();
+      }
+    };
+  }, []);
 
   const activeChapter: DemoChapter =
     translations[voiceLang].chaptersList[activeChapterIndex] || chapters[0];
@@ -139,13 +172,13 @@ export const DemoVideoTab: React.FC<DemoVideoTabProps> = ({
               {t.voiceLanguageLabel}
             </span>
             <span className="text-xs font-bold text-amber-300">
-              Select language for chapter summary
+              Select language for chapter summary ({resolvedVoice.voiceId} · Male)
             </span>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 p-1.5 rounded-xl bg-slate-950 border border-slate-800 w-full sm:w-auto overflow-x-auto">
-          {(['EN', 'SW', 'ZU', 'AF', 'ST', 'XH'] as const).map((l) => (
+          {supportedVoiceLangs.map((l) => (
             <button
               key={l}
               onClick={() => setVoiceLang(l)}
@@ -285,10 +318,38 @@ export const DemoVideoTab: React.FC<DemoVideoTabProps> = ({
               </span>
             </div>
 
-            <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+            <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
               <p className="text-slate-100 text-sm md:text-base font-semibold leading-relaxed">
                 {activeChapter.script.replace(/^"|"$/g, '')}
               </p>
+              <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-mono text-emerald-300">
+                  {resolvedVoice.voiceId} • Male Neural
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isSpeakingChapter) {
+                      stopNellyNarration();
+                    } else {
+                      void speakNellyNeural({
+                        text: activeChapter.script.replace(/^"|"$/g, ''),
+                        countryCode: jurisdiction,
+                        lang: voiceLang,
+                        sourceId: 'demo-video-tab',
+                      });
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 transition ${
+                    isSpeakingChapter
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700'
+                  }`}
+                >
+                  {isSpeakingChapter ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                  <span>{isSpeakingChapter ? 'Stop Chapter Voice' : 'Narrate Chapter'}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

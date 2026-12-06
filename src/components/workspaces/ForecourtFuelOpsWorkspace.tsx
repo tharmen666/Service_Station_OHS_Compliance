@@ -13,9 +13,18 @@ import {
   Flame,
   HeartPulse,
   FileCheck,
+  Volume2,
+  Square,
 } from 'lucide-react';
 import { Language } from '../../data/translations';
 import { JurisdictionCode } from '../../data/eastAfricaConfig';
+import {
+  getNellyVoiceState,
+  resolveMaleNeuralVoice,
+  speakNellyNeural,
+  stopNellyNarration,
+  subscribeNellyVoiceState,
+} from '../../lib/neuralVoiceEngine';
 import { WetstockOffloadBridge } from '../WetstockOffloadBridge';
 import { EvacuationFlow } from '../EvacuationFlow';
 import { SpillTeamwork } from '../SpillTeamwork';
@@ -61,6 +70,33 @@ export const ForecourtFuelOpsWorkspace: React.FC<ForecourtFuelOpsWorkspaceProps>
   onOpenStatutoryModal,
 }) => {
   const tenant = getActiveTenant();
+  const [voiceState, setVoiceState] = useState(getNellyVoiceState);
+  const resolvedVoice = resolveMaleNeuralVoice(jurisdiction, lang);
+  const isForecourtVoicePlaying =
+    voiceState.isSpeaking && voiceState.activeSourceId === 'pillar1-forecourt-brief';
+
+  useEffect(() => {
+    return subscribeNellyVoiceState(setVoiceState);
+  }, []);
+
+  const handleToggleForecourtBrief = () => {
+    if (isForecourtVoicePlaying) {
+      stopNellyNarration();
+      return;
+    }
+    const brief =
+      activeSubTab === 'offload'
+        ? `Tanker offload pre-drop check for ${tenant.stationName}. Confirm static earthing clamp, 5 percent ullage headroom, fuel grade match between BOL ${bolRef} and ${tankGrade}, upwind spill kit with non-sparking plastic spade, and stormwater drain isolation before opening valves.`
+        : activeSubTab === 'emergency'
+          ? `Forecourt emergency protocol active for ${tenant.stationName}. Press the Emergency Stop ESD button within 2 seconds, account for all shift staff at the upwind muster point, and never use steel tools on hydrocarbon spills.`
+          : `Forecourt tank strapping and interceptor log for ${tenant.stationName}. Verify manual dipstick readings against ATG telemetry and inspect the oil-water separator.`;
+    void speakNellyNeural({
+      text: brief,
+      countryCode: jurisdiction,
+      lang,
+      sourceId: 'pillar1-forecourt-brief',
+    });
+  };
 
   // Emergency sub-view selector inside Pillar 1
   const [emergencyMode, setEmergencyMode] = useState<'evacuation' | 'spill' | 'fire' | 'firstResponder' | 'rsd'>('evacuation');
@@ -206,9 +242,33 @@ export const ForecourtFuelOpsWorkspace: React.FC<ForecourtFuelOpsWorkspaceProps>
             );
           })}
         </div>
-        <span className="text-xs font-mono text-cyan-300 px-3">
-          Pillar 1 • Forecourt &amp; Fuel Ops ({tenant.siteCode})
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="pillar1-voice-brief-btn"
+            onClick={handleToggleForecourtBrief}
+            className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition ${
+              isForecourtVoicePlaying
+                ? 'bg-rose-600 text-white'
+                : 'bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/40'
+            }`}
+          >
+            {isForecourtVoicePlaying ? (
+              <>
+                <Square className="w-3.5 h-3.5 fill-current" />
+                <span>Stop Briefing</span>
+              </>
+            ) : (
+              <>
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>Voice Check ({resolvedVoice.voiceId})</span>
+              </>
+            )}
+          </button>
+          <span className="text-xs font-mono text-cyan-300 px-2">
+            Pillar 1 • Forecourt &amp; Fuel Ops ({tenant.siteCode})
+          </span>
+        </div>
       </div>
 
       {activeSubTab === 'offload' && (

@@ -12,6 +12,8 @@ import {
   Sparkles,
   MapPin,
   X,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   TRAINING_3D_MODULES,
@@ -19,6 +21,15 @@ import {
   Training3DHotspot,
 } from './training3DModulesData';
 import { SupportedLanguageCode, LANGUAGE_LABELS } from '../../nelly-localization-engine';
+import { JurisdictionCode } from '../../data/eastAfricaConfig';
+import {
+  getNellyVoiceState,
+  resolveMaleNeuralVoice,
+  speakNellyNeural,
+  stopNellyNarration,
+  subscribeNellyVoiceState,
+} from '../../lib/neuralVoiceEngine';
+import { NellyOHSAvatar } from '../NellyOHSAvatar';
 
 interface Forecourt3DPlayerProps {
   moduleId: Training3DModuleId;
@@ -27,6 +38,7 @@ interface Forecourt3DPlayerProps {
   isPlaying: boolean;
   onTogglePlay: () => void;
   subtitleLang: SupportedLanguageCode;
+  jurisdiction?: JurisdictionCode;
   isExecutiveTour?: boolean;
   tourProgressPercent?: number;
   tourSecondsRemaining?: number;
@@ -357,6 +369,7 @@ export const Forecourt3DPlayer: React.FC<Forecourt3DPlayerProps> = ({
   isPlaying,
   onTogglePlay,
   subtitleLang,
+  jurisdiction = 'ZA',
   isExecutiveTour = false,
   tourProgressPercent = 0,
   tourSecondsRemaining = 0,
@@ -368,16 +381,63 @@ export const Forecourt3DPlayer: React.FC<Forecourt3DPlayerProps> = ({
   const [webglFailed, setWebglFailed] = useState<boolean>(false);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
   const [selectedHotspot, setSelectedHotspot] = useState<Training3DHotspot | null>(null);
+  const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
 
   const activeModule =
     TRAINING_3D_MODULES.find((m) => m.id === moduleId) || TRAINING_3D_MODULES[0];
   const safeStepIndex = Math.min(Math.max(stepIndex, 0), activeModule.steps.length - 1);
   const activeStep = activeModule.steps[safeStepIndex];
+  const resolvedVoice = resolveMaleNeuralVoice(jurisdiction, subtitleLang);
 
   const stepRef = useRef(activeStep);
   stepRef.current = activeStep;
   const isTourRef = useRef(isExecutiveTour);
   isTourRef.current = isExecutiveTour;
+
+  useEffect(() => {
+    return subscribeNellyVoiceState((state) => {
+      setIsSpeaking(state.isSpeaking && state.activeSourceId === 'forecourt-3d-player');
+    });
+  }, []);
+
+  const stopNellyVoice = () => {
+    stopNellyNarration();
+    setIsSpeaking(false);
+  };
+
+  const speakNellyCaption = async (text: string) => {
+    if (isSpeaking) {
+      stopNellyVoice();
+      return;
+    }
+    await speakNellyNeural({
+      text,
+      countryCode: jurisdiction,
+      lang: subtitleLang,
+      sourceId: 'forecourt-3d-player',
+    });
+  };
+
+  useEffect(() => {
+    if (isExecutiveTour) {
+      void speakNellyNeural({
+        text: activeStep.captions[subtitleLang],
+        countryCode: jurisdiction,
+        lang: subtitleLang,
+        sourceId: 'forecourt-3d-player',
+      });
+    } else if (getNellyVoiceState().activeSourceId === 'forecourt-3d-player') {
+      stopNellyNarration();
+    }
+  }, [isExecutiveTour, moduleId, safeStepIndex, subtitleLang, jurisdiction]);
+
+  useEffect(() => {
+    return () => {
+      if (getNellyVoiceState().activeSourceId === 'forecourt-3d-player') {
+        stopNellyNarration();
+      }
+    };
+  }, []);
 
   // Reset selected hotspot on step change (auto-highlight critical hotspot if present)
   useEffect(() => {
@@ -540,11 +600,18 @@ export const Forecourt3DPlayer: React.FC<Forecourt3DPlayerProps> = ({
       {isExecutiveTour && (
         <div
           data-testid="executive-tour-overlay"
-          className="px-4 py-2 bg-gradient-to-r from-emerald-950/90 via-slate-900 to-amber-950/80 border-b border-amber-500/40 text-xs flex flex-wrap items-center justify-between gap-2"
+          className="px-4 py-2.5 bg-gradient-to-r from-emerald-950/90 via-slate-900 to-amber-950/80 border-b border-amber-500/40 text-xs flex flex-wrap items-center justify-between gap-3"
         >
-          <div className="flex items-center gap-2 font-black text-amber-300">
-            <Sparkles className="w-4 h-4 animate-pulse" />
-            <span>EXECUTIVE 90s DEMO TOUR: {tourTelemetryHighlight}</span>
+          <div className="flex items-center gap-3 min-w-0 font-black text-amber-300">
+            <NellyOHSAvatar size="lg" isSpeaking={true} className="hidden sm:inline-flex" />
+            <NellyOHSAvatar size="md" isSpeaking={true} className="sm:hidden" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] text-emerald-300 uppercase">
+                <Sparkles className="w-3.5 h-3.5 animate-pulse flex-shrink-0" />
+                <span>Nelly OHS Officer • 90s Executive Demo Tour</span>
+              </div>
+              <div className="truncate text-amber-200">{tourTelemetryHighlight}</div>
+            </div>
           </div>
           <div className="w-full sm:w-44 h-2 rounded-full bg-slate-950 overflow-hidden border border-slate-700">
             <div
@@ -685,12 +752,43 @@ export const Forecourt3DPlayer: React.FC<Forecourt3DPlayerProps> = ({
 
         {drawerOpen && (
           <div className="px-4 pb-4 space-y-2.5 text-xs">
-            <p
-              data-testid="3d-localized-caption"
-              className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 leading-relaxed font-medium"
-            >
-              {activeStep.captions[subtitleLang]}
-            </p>
+            <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex items-start gap-3">
+              <NellyOHSAvatar size="md" isSpeaking={isSpeaking} />
+              <div className="flex-1 min-w-0 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-black text-emerald-300 uppercase tracking-wider">
+                      Nelly OHS Compliance Officer • {LANGUAGE_LABELS[subtitleLang].native}
+                    </span>
+                    <span
+                      data-testid="3d-active-voice-badge"
+                      className="px-2 py-0.5 rounded-full bg-slate-950 border border-slate-700 text-[10px] font-mono text-cyan-300"
+                    >
+                      {resolvedVoice.voiceId} (Male)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="nelly-listen-caption-btn"
+                    onClick={() => void speakNellyCaption(activeStep.captions[subtitleLang])}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black flex items-center gap-1 transition ${
+                      isSpeaking
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700'
+                    }`}
+                  >
+                    {isSpeaking ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                    <span>{isSpeaking ? 'Stop Voice' : `Listen (${resolvedVoice.voiceId})`}</span>
+                  </button>
+                </div>
+                <p
+                  data-testid="3d-localized-caption"
+                  className="text-slate-100 leading-relaxed font-medium"
+                >
+                  {activeStep.captions[subtitleLang]}
+                </p>
+              </div>
+            </div>
 
             {selectedHotspot && (
               <div

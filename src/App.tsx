@@ -7,6 +7,8 @@ import { AIStudioDrawer } from './components/AIStudioDrawer';
 import { AuditCertificateModal } from './components/AuditCertificateModal';
 import { StatutoryDocGeneratorModal } from './components/StatutoryDocGeneratorModal';
 import { NellyAIAgentWindow } from './components/NellyAIAgentWindow';
+import { NellyOHSAvatar } from './components/NellyOHSAvatar';
+import { NellyVoiceBriefingBar } from './components/NellyVoiceBriefingBar';
 import { JurisdictionCode, EAST_AFRICA_PRESETS } from './data/eastAfricaConfig';
 import { EnterpriseFooter } from './components/EnterpriseFooter';
 import { GearPillarSettingsModal } from './components/GearPillarSettingsModal';
@@ -14,10 +16,10 @@ import { Language, translations } from './data/translations';
 import {
   LANGUAGE_LABELS,
   REGIONAL_DEFAULTS,
-  resolveDefaultLanguage,
-  toAppLanguage,
+  getSupportedAppLanguagesForCountry,
   toSupportedLanguageCode,
 } from './nelly-localization-engine';
+import { stopNellyNarration } from './lib/neuralVoiceEngine';
 import { getActiveTenant, subscribeTenantChange, switchTenantBrand } from './multiTenantConfig';
 import { verifyPOPIAEncryption } from './popiActCompliance';
 import { getNcrs, subscribeNcrChange } from './lib/ncrStore';
@@ -172,16 +174,21 @@ export const App: React.FC = () => {
 
   const activeJurisdiction = EAST_AFRICA_PRESETS[jurisdiction] || EAST_AFRICA_PRESETS.ZA;
   const regionalLangConfig = REGIONAL_DEFAULTS[jurisdiction] || REGIONAL_DEFAULTS.DEFAULT;
+  const supportedLangsForCountry = getSupportedAppLanguagesForCountry(jurisdiction);
 
   const handleSelectJurisdiction = (code: JurisdictionCode) => {
+    stopNellyNarration();
     setJurisdiction(code);
-    if (!hasManualLanguageOverride) {
-      const resolved = resolveDefaultLanguage(code);
-      setLang(toAppLanguage(resolved));
+    const allowedLangs = getSupportedAppLanguagesForCountry(code);
+    if (!allowedLangs.includes(lang)) {
+      setLang(allowedLangs[0] || 'EN');
+    } else if (!hasManualLanguageOverride) {
+      setLang('EN');
     }
   };
 
   const handleSelectLanguage = (selectedLang: Language) => {
+    stopNellyNarration();
     setHasManualLanguageOverride(true);
     setLang(selectedLang);
   };
@@ -493,19 +500,20 @@ export const App: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-1.5 flex-wrap justify-end">
-              {/* Regional Jurisdiction Switcher (ZA | KE | TZ | UG) */}
+              {/* Regional Jurisdiction Switcher (ZA | KE | TZ | UG | GH) */}
               <div
                 className="flex items-center gap-0.5 p-0.5 rounded-xl bg-slate-950 border border-cyan-500/30"
                 role="group"
                 aria-label="Regional Jurisdiction Selector"
               >
-                {(['ZA', 'KE', 'TZ', 'UG'] as const).map((code) => {
+                {(['ZA', 'KE', 'TZ', 'UG', 'GH'] as const).map((code) => {
                   const preset = EAST_AFRICA_PRESETS[code];
                   const isSelected = jurisdiction === code;
                   return (
                     <button
                       key={code}
                       onClick={() => handleSelectJurisdiction(code)}
+                      data-testid={`jurisdiction-btn-${code}`}
                       aria-label={`Select Jurisdiction ${preset.country}`}
                       className={`h-7 px-1.5 rounded-lg text-xs font-black transition-all whitespace-nowrap flex items-center gap-1 ${
                         isSelected
@@ -521,8 +529,9 @@ export const App: React.FC = () => {
                 })}
               </div>
 
-              {/* Language Switcher (EN | SW | ZU | AF | ST | XH) */}
+              {/* Country-Synced Language Switcher */}
               <div
+                data-testid="header-language-switcher"
                 className="flex items-center gap-0.5 p-0.5 rounded-xl bg-slate-950 border border-slate-800"
                 role="group"
                 aria-label="Language Selector"
@@ -531,7 +540,7 @@ export const App: React.FC = () => {
                 }`}
               >
                 <Globe className="w-3.5 h-3.5 text-amber-400 ml-1 flex-shrink-0" />
-                {(['EN', 'SW', 'ZU', 'AF', 'ST', 'XH'] as const).map((l) => {
+                {supportedLangsForCountry.map((l) => {
                   const labelMeta = LANGUAGE_LABELS[toSupportedLanguageCode(l)];
                   return (
                     <button
@@ -610,10 +619,10 @@ export const App: React.FC = () => {
                   onClick={() => setIsNellyOpen(!isNellyOpen)}
                   aria-label="Toggle Nelly OHS Guide"
                   data-testid="open-nelly-btn"
-                  className="h-7 md:h-8 px-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black border border-purple-300 transition flex items-center gap-1 text-xs whitespace-nowrap shadow-sm"
-                  title="Toggle Nelly OHS Guide"
+                  className="h-7 md:h-8 px-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black border border-purple-300 transition flex items-center gap-1.5 text-xs whitespace-nowrap shadow-sm"
+                  title="Toggle Nelly OHS Compliance Officer"
                 >
-                  <Bot className="w-3.5 h-3.5 text-purple-100 flex-shrink-0" />
+                  <NellyOHSAvatar size="sm" />
                   <span>Nelly AI</span>
                 </button>
               </div>
@@ -665,6 +674,16 @@ export const App: React.FC = () => {
           })}
         </div>
 
+        {/* Docked Nelly Male Neural Voice & Governance Bar */}
+        <NellyVoiceBriefingBar
+          jurisdiction={jurisdiction}
+          lang={lang}
+          activePillar={activePillar}
+          siteName={activeTenant.stationName}
+          siteCode={activeTenant.siteCode}
+          onOpenNelly={() => setIsNellyOpen(true)}
+        />
+
         {/* Main 4-Pillar Workspace Viewport */}
         <main className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 md:p-6">
           {activePillar === 'forecourtOps' && (
@@ -683,6 +702,7 @@ export const App: React.FC = () => {
           {activePillar === 'shiftWetstock' && (
             <ShiftWetstockWorkspace
               lang={lang}
+              jurisdiction={jurisdiction}
               activeSubTab={wetstockSubTab}
               onSubTabChange={setWetstockSubTab}
               onNavigateTarget={navigateToTarget}
@@ -694,6 +714,7 @@ export const App: React.FC = () => {
           {activePillar === 'shopTraining' && (
             <ShopTrainingWorkspace
               lang={lang}
+              jurisdiction={jurisdiction}
               onLanguageChange={handleSelectLanguage}
               activeSubTab={shopSubTab}
               onSubTabChange={setShopSubTab}
@@ -709,6 +730,7 @@ export const App: React.FC = () => {
           {activePillar === 'executiveAudit' && (
             <ExecutiveAuditWorkspace
               lang={lang}
+              jurisdiction={jurisdiction}
               activeSubTab={execSubTab}
               onSubTabChange={setExecSubTab}
               onOpenNelly={() => setIsNellyOpen(true)}
@@ -739,6 +761,7 @@ export const App: React.FC = () => {
         isOpen={isNellyOpen}
         onClose={() => setIsNellyOpen(false)}
         lang={lang}
+        jurisdiction={jurisdiction}
         onTriggerBrandSwitch={(b) => switchTenantBrand(b)}
         onOpenGearModal={() => setIsGearModalOpen(true)}
       />

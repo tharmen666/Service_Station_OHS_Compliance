@@ -8,14 +8,27 @@ import {
   Play,
   ClipboardCheck,
   Sparkles,
+  Volume2,
+  VolumeX,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { Language } from '../../data/translations';
+import { JurisdictionCode } from '../../data/eastAfricaConfig';
 import {
   LANGUAGE_LABELS,
   SupportedLanguageCode,
+  getSupportedLanguagesForCountry,
   toAppLanguage,
   toSupportedLanguageCode,
 } from '../../nelly-localization-engine';
+import {
+  getNellyVoiceState,
+  resolveMaleNeuralVoice,
+  speakNellyNeural,
+  stopNellyNarration,
+  subscribeNellyVoiceState,
+} from '../../lib/neuralVoiceEngine';
 import { AssessmentQuiz } from '../AssessmentQuiz';
 import { AuditCertificateModal } from '../AuditCertificateModal';
 import { PASS_MARK, getLatestQuizAttempt } from '../../lib/certificateStore';
@@ -25,6 +38,7 @@ import {
   Training3DModuleId,
 } from './training3DModulesData';
 import { Forecourt3DPlayer } from './Forecourt3DPlayer';
+import { NellyOHSAvatar } from '../NellyOHSAvatar';
 
 const VIDEO_PROGRESS_STORAGE_KEY = 'forecourt_video_watch_progress_v1';
 
@@ -35,6 +49,7 @@ interface ModuleCompletionRecord {
 
 interface VideoTrainingAcademyProps {
   lang: Language;
+  jurisdiction?: JurisdictionCode;
   onLanguageChange?: (lang: Language) => void;
   autoStartExecutiveTour?: boolean;
   onExecutiveTourConsumed?: () => void;
@@ -42,6 +57,7 @@ interface VideoTrainingAcademyProps {
 
 export const VideoTrainingAcademy: React.FC<VideoTrainingAcademyProps> = ({
   lang,
+  jurisdiction = 'ZA',
   onLanguageChange,
   autoStartExecutiveTour = false,
   onExecutiveTourConsumed,
@@ -62,10 +78,34 @@ export const VideoTrainingAcademy: React.FC<VideoTrainingAcademyProps> = ({
   // Executive Demo 90-second Auto-Tour state
   const [isExecutiveTour, setIsExecutiveTour] = useState<boolean>(false);
   const [tourIndex, setTourIndex] = useState<number>(0);
+  const [isGuideOpen, setIsGuideOpen] = useState<boolean>(false);
+  const [isSummarySpeaking, setIsSummarySpeaking] = useState<boolean>(false);
+
+  const supportedSubtitleLangs = getSupportedLanguagesForCountry(jurisdiction);
+  const resolvedVoice = resolveMaleNeuralVoice(jurisdiction, subtitleLang);
 
   useEffect(() => {
-    setSubtitleLang(toSupportedLanguageCode(lang));
-  }, [lang]);
+    const code = toSupportedLanguageCode(lang);
+    if (supportedSubtitleLangs.includes(code)) {
+      setSubtitleLang(code);
+    } else {
+      setSubtitleLang(supportedSubtitleLangs[0] || 'en');
+    }
+  }, [lang, jurisdiction]);
+
+  useEffect(() => {
+    const unsub = subscribeNellyVoiceState((state) => {
+      setIsSummarySpeaking(
+        state.isSpeaking && state.activeSourceId === 'academy-completion-summary'
+      );
+    });
+    return () => {
+      unsub();
+      if (getNellyVoiceState().activeSourceId === 'academy-completion-summary') {
+        stopNellyNarration();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -211,6 +251,21 @@ export const VideoTrainingAcademy: React.FC<VideoTrainingAcademyProps> = ({
   const tourSecondsRemaining = Math.max(0, tourTotalSeconds - tourElapsedSeconds);
   const activeTourStop = EXECUTIVE_DEMO_TOUR_SEQUENCE[tourIndex];
 
+  const handleToggleCompletionSummarySpeech = async () => {
+    if (isSummarySpeaking) {
+      stopNellyNarration();
+      setIsSummarySpeaking(false);
+      return;
+    }
+    const summaryText = `Well done! You have completed ${effectivePercent}% of ${activeModule.title}. Remember: forecourt safety is anchored in OHS Act 85 of 1993 Section 8(2)(e) and Section 13. Proceed to your timed statutory quiz to unlock your SHA-256 stamped completion certificate.`;
+    await speakNellyNeural({
+      text: summaryText,
+      countryCode: jurisdiction,
+      lang: subtitleLang,
+      sourceId: 'academy-completion-summary',
+    });
+  };
+
   return (
     <div
       className="space-y-5 text-slate-100 w-full max-w-full overflow-x-hidden"
@@ -335,7 +390,7 @@ export const VideoTrainingAcademy: React.FC<VideoTrainingAcademyProps> = ({
               </h3>
               <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800">
                 <Globe className="w-3.5 h-3.5 text-amber-400 ml-1" />
-                {(['en', 'zu', 'xh', 'af', 'st', 'sw'] as SupportedLanguageCode[]).map((code) => (
+                {supportedSubtitleLangs.map((code) => (
                   <button
                     key={code}
                     type="button"
@@ -401,6 +456,7 @@ export const VideoTrainingAcademy: React.FC<VideoTrainingAcademyProps> = ({
               isPlaying={isPlaying}
               onTogglePlay={() => setIsPlaying((p) => !p)}
               subtitleLang={subtitleLang}
+              jurisdiction={jurisdiction}
               isExecutiveTour={isExecutiveTour}
               tourProgressPercent={tourProgressPercent}
               tourSecondsRemaining={tourSecondsRemaining}
@@ -417,6 +473,76 @@ export const VideoTrainingAcademy: React.FC<VideoTrainingAcademyProps> = ({
                 {skipWarning}
               </div>
             )}
+
+            {/* Listen to Nelly's Completion Summary Card */}
+            <div
+              data-testid="nelly-completion-summary-card"
+              className={`p-4 rounded-2xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+                isVideoGateMet
+                  ? 'bg-emerald-950/40 border-emerald-500/50'
+                  : 'bg-slate-900 border-slate-800'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <NellyOHSAvatar size="lg" isSpeaking={isSummarySpeaking} />
+                <div className="min-w-0">
+                  <div className="text-xs font-black text-white">
+                    Listen to Nelly&apos;s Completion Summary
+                  </div>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    {isVideoGateMet
+                      ? `Module ${activeModule.code} verified at ${effectivePercent}%. Hear Coach Nelly's statutory briefing & proceed to your timed quiz.`
+                      : `Complete ≥ 90% of ${activeModule.code} steps (${effectivePercent}% so far) for Nelly's end-of-module compliance debrief.`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="nelly-completion-summary-btn"
+                onClick={() => void handleToggleCompletionSummarySpeech()}
+                className={`w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 flex-shrink-0 transition ${
+                  isSummarySpeaking
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                }`}
+              >
+                {isSummarySpeaking ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                <span>{isSummarySpeaking ? 'Stop Summary' : `Play Summary (${resolvedVoice.voiceId})`}</span>
+              </button>
+            </div>
+
+            {/* 4-Step "How to Use Nelly Voiceover & Complete Training" Walkthrough Guide */}
+            <div
+              data-testid="nelly-4step-guide"
+              className="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden"
+            >
+              <button
+                type="button"
+                onClick={() => setIsGuideOpen(!isGuideOpen)}
+                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-xs font-black text-slate-200 hover:bg-slate-800/60"
+              >
+                <span className="flex items-center gap-2.5">
+                  <NellyOHSAvatar size="sm" />
+                  <span>4-Step Guide: How to Use Nelly Voiceover &amp; Complete Training</span>
+                </span>
+                {isGuideOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </button>
+              {isGuideOpen && (
+                <div className="px-4 pb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[11px]">
+                  {[
+                    { n: 1, t: 'Pick Language', d: 'Select EN, ZU, XH, AF, ST, or SW for Nelly captions & voice.' },
+                    { n: 2, t: 'Step Through 3D', d: 'Play or step sequentially through every 3D forecourt scene & hotspot.' },
+                    { n: 3, t: 'Pass 90% + Quiz', d: 'Reach ≥ 90% module progress & score ≥ 80% on the timed quiz.' },
+                    { n: 4, t: 'Sign Certificate', d: 'Unlock your SHA-256 certificate for Section 16.2 supervisor sign-off.' },
+                  ].map((step) => (
+                    <div key={step.n} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                      <div className="font-black text-amber-400">Step {step.n}: {step.t}</div>
+                      <div className="text-slate-300 mt-0.5">{step.d}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       ) : (

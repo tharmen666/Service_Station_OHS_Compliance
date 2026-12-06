@@ -17,6 +17,7 @@ import {
 } from '../multiTenantConfig';
 import { VERIFIED_STATUTORY_CITATIONS } from '../data/statutoryCitations';
 import { assessmentQuestions } from '../data/assessmentData';
+import { NellyOHSAvatar } from './NellyOHSAvatar';
 import {
   ShieldCheck,
   Activity,
@@ -135,9 +136,9 @@ export const ExecutiveBriefingDashboard: React.FC<ExecutiveBriefingDashboardProp
             <button
               onClick={onOpenNelly}
               aria-label="Open Nelly OHS Guide"
-              className="px-5 py-3 rounded-2xl bg-purple-600 hover:bg-purple-500 text-white font-black text-xs flex items-center justify-center gap-2 shadow-xl transition border border-purple-400/40 min-h-[48px] flex-1 sm:flex-none"
+              className="px-4 py-2.5 rounded-2xl bg-purple-600 hover:bg-purple-500 text-white font-black text-xs flex items-center justify-center gap-2 shadow-xl transition border border-purple-400/40 min-h-[48px] flex-1 sm:flex-none"
             >
-              <Bot className="w-4 h-4 text-purple-200" />
+              <NellyOHSAvatar size="sm" />
               <span>Nelly AI Guide</span>
             </button>
           </div>
@@ -437,7 +438,10 @@ export const ExecutiveBriefingDashboard: React.FC<ExecutiveBriefingDashboardProp
             <Sparkles className="w-5 h-5 text-amber-400" />
             60-Second Interactive System Walkthrough
           </h2>
-          <span className="text-xs text-slate-300 font-mono">Guide: Nelly</span>
+          <span className="text-xs text-slate-300 font-mono flex items-center gap-1.5">
+            <NellyOHSAvatar size="sm" />
+            <span>Coach: Nelly (OHS Officer)</span>
+          </span>
         </div>
         <HQDemoVideoShowcase
           lang={lang}

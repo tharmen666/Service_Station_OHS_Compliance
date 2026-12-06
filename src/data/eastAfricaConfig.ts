@@ -1,4 +1,4 @@
-export type JurisdictionCode = 'ZA' | 'KE' | 'TZ' | 'UG';
+export type JurisdictionCode = 'ZA' | 'KE' | 'TZ' | 'UG' | 'GH';
 
 export interface RegionalRegulatoryPreset {
   code: JurisdictionCode;
@@ -30,7 +30,7 @@ export const EAST_AFRICA_PRESETS: Record<JurisdictionCode, RegionalRegulatoryPre
     maxLossTolerancePct: 0.35,
     maxLossToleranceLitres: 50,
     emergencyNumber: '10177 / 112',
-    regulatoryNotice: 'Compliant with DMRE Petroleum Products Act & SANS 10089-3 flammable liquid handling regulations.'
+    regulatoryNotice: 'Compliant with DMRE Petroleum Products Act & SANS 10089-3 flammable liquid handling regulations.',
   },
   KE: {
     code: 'KE',
@@ -45,7 +45,7 @@ export const EAST_AFRICA_PRESETS: Record<JurisdictionCode, RegionalRegulatoryPre
     maxLossTolerancePct: 0.35,
     maxLossToleranceLitres: 50,
     emergencyNumber: '999 / 112',
-    regulatoryNotice: 'Regulated by EPRA (Energy Act 2019) & OSHA 2007. Real-time fiscal offload tracking matched to KRA eTIMS.'
+    regulatoryNotice: 'Regulated by EPRA (Energy Act 2019) & OSHA 2007. Real-time fiscal offload tracking matched to KRA eTIMS.',
   },
   TZ: {
     code: 'TZ',
@@ -60,7 +60,7 @@ export const EAST_AFRICA_PRESETS: Record<JurisdictionCode, RegionalRegulatoryPre
     maxLossTolerancePct: 0.35,
     maxLossToleranceLitres: 50,
     emergencyNumber: '112 / 114',
-    regulatoryNotice: 'Licensed under EWURA Petroleum General Regulations & OSHA 2003. TRA EFD automated receipting active.'
+    regulatoryNotice: 'Licensed under EWURA Petroleum General Regulations & OSHA 2003. TRA EFD automated receipting active.',
   },
   UG: {
     code: 'UG',
@@ -75,8 +75,23 @@ export const EAST_AFRICA_PRESETS: Record<JurisdictionCode, RegionalRegulatoryPre
     maxLossTolerancePct: 0.35,
     maxLossToleranceLitres: 50,
     emergencyNumber: '999 / 112',
-    regulatoryNotice: 'Monitored by Petroleum Authority of Uganda (PAU) & Ministry of Energy. Real-time URA EFRIS tax invoice matching.'
-  }
+    regulatoryNotice: 'Monitored by Petroleum Authority of Uganda (PAU) & Ministry of Energy. Real-time URA EFRIS tax invoice matching.',
+  },
+  GH: {
+    code: 'GH',
+    country: 'Ghana',
+    flag: '🇬🇭',
+    regulators: 'NPA / EPA',
+    statutoryReference: 'NPA Act 691 & Factories Act 328',
+    siteCode: 'ACC-TEM-011',
+    siteName: 'Accra Tema Motorway Forecourt Hub',
+    currency: 'GHS',
+    fiscalSystem: 'GRA E-VAT & NPA Petroleum Tax Sync',
+    maxLossTolerancePct: 0.35,
+    maxLossToleranceLitres: 50,
+    emergencyNumber: '193 / 112',
+    regulatoryNotice: 'Regulated by National Petroleum Authority (NPA Act 691) & Environmental Protection Agency Ghana. Wetstock and OHS compliance active.',
+  },
 };
 
 export interface KiswahiliTranslations {
@@ -122,14 +137,14 @@ export const KISWAHILI_REGIONAL_TRANSLATIONS: KiswahiliTranslations = {
     title: 'Itifaki ya Kuzima ya Dharura (ESD) na Uokoaji',
     subtitle: 'Hatua 9 za haraka za uokoaji wa kituo cha mafuta na kuzima umeme na pampu mara moja.',
     esdPrompt: 'Bonyeza Kitufe cha Dharura cha ESD ndani ya sekunde 2',
-    assemblyPoint: 'Kusanyika kwenye Eneo Salama Lililo Juu ya Upepo'
+    assemblyPoint: 'Kusanyika kwenye Eneo Salama Lililo Juu ya Upepo',
   },
   spillContainment: {
     badge: 'Udhibiti wa Uvujaji wa Mafuta',
     title: 'Udhibiti wa Uvujaji na Uzuiaji wa Mafuta Kuingia Mitaroni',
     subtitle: 'Wajibu 4 wa wahudumu na hatua 8 za kuzuia moto na uchafuzi wa mazingira.',
     peatMossRule: 'Tumia Majembe ya Plastiki Pekee (Yasiyotoa Cheche)',
-    drainWarning: 'Funga mara moja valvu za dhoruba kabla ya kusafisha'
+    drainWarning: 'Funga mara moja valvu za dhoruba kabla ya kusafisha',
   },
   firefighting: {
     badge: 'Zima Moto Forecourt',
@@ -139,8 +154,8 @@ export const KISWAHILI_REGIONAL_TRANSLATIONS: KiswahiliTranslations = {
       pull: 'P - Vuta pini ya usalama (Pull)',
       aim: 'A - Lenga chini kwenye mzizi wa moto (Aim)',
       squeeze: 'S - Finya kishikio cha mtungi (Squeeze)',
-      sweep: 'S - Tikisa kushoto na kulia kwa utulivu (Sweep)'
-    }
+      sweep: 'S - Tikisa kushoto na kulia kwa utulivu (Sweep)',
+    },
   },
   wetstockOffload: {
     badge: 'LogiGuard Sentinel Bridge',
@@ -149,7 +164,6 @@ export const KISWAHILI_REGIONAL_TRANSLATIONS: KiswahiliTranslations = {
     interlockTitle: 'Kizuizi cha Usalama cha RSD 26 (Ukaguzi 5 wa Lazima)',
     reconciliationTitle: 'Uhesabuji wa Matangi na Ankara ya Lori (Waybill)',
     shrinkageAlert: 'ONYO: Upungufu wa mafuta umezidi kiwango cha 0.35% au lita 50!',
-    commitAuditBtn: 'Thibitisha na Weka kwenye Daftari la Ukaguzi (HITL)'
-  }
+    commitAuditBtn: 'Thibitisha na Weka kwenye Daftari la Ukaguzi (HITL)',
+  },
 };
-

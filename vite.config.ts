@@ -106,6 +106,17 @@ function attachApiMiddlewares(middlewares: any) {
       next();
     }
   });
+
+  middlewares.use('/api/tts', async (req: any, res: any) => {
+    try {
+      const ttsModule = await import('./api/tts.js');
+      await ttsModule.default(req, res);
+    } catch {
+      res.statusCode = 502;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ok: false, error: 'TTS middleware error' }));
+    }
+  });
 }
 
 function backendApiPlugin(): Plugin {

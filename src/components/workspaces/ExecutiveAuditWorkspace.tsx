@@ -10,8 +10,18 @@ import {
   Scale,
   Sparkles,
   FileDown,
+  Volume2,
+  Square,
 } from 'lucide-react';
 import { Language } from '../../data/translations';
+import { JurisdictionCode } from '../../data/eastAfricaConfig';
+import {
+  getNellyVoiceState,
+  resolveMaleNeuralVoice,
+  speakNellyNeural,
+  stopNellyNarration,
+  subscribeNellyVoiceState,
+} from '../../lib/neuralVoiceEngine';
 import { ExecutiveBriefingDashboard } from '../ExecutiveBriefingDashboard';
 import {
   FUEL_BRAND_PRESETS,
@@ -30,11 +40,13 @@ import {
 } from '../../lib/ncrStore';
 import { getIssuedCertificates, IssuedCertificateRecord } from '../../lib/certificateStore';
 import { hashAuditSignature } from '../../popiActCompliance';
+import { NellyOHSAvatar } from '../NellyOHSAvatar';
 
 export type ExecutiveAuditSubTab = 'overview' | 'ncrTracker' | 'certificates';
 
 interface ExecutiveAuditWorkspaceProps {
   lang: Language;
+  jurisdiction?: JurisdictionCode;
   activeSubTab: ExecutiveAuditSubTab;
   onSubTabChange: (sub: ExecutiveAuditSubTab) => void;
   onOpenNelly: () => void;
@@ -48,6 +60,7 @@ interface ExecutiveAuditWorkspaceProps {
 
 export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = ({
   lang,
+  jurisdiction = 'ZA',
   activeSubTab,
   onSubTabChange,
   onOpenNelly,
@@ -66,13 +79,20 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
   const [customPlatform, setCustomPlatform] = useState<'ErgoSafe' | 'LogiGuard'>('ErgoSafe');
   const [ncrFilter, setNcrFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('ALL');
   const [closingNcrUser, setClosingNcrUser] = useState<string>('Section 16.2 OHS Manager');
+  const [voiceState, setVoiceState] = useState(getNellyVoiceState);
+
+  const resolvedVoice = resolveMaleNeuralVoice(jurisdiction, lang);
+  const isAuditVoicePlaying =
+    voiceState.isSpeaking && voiceState.activeSourceId === 'pillar4-exec-audit-brief';
 
   useEffect(() => {
     const u1 = subscribeTenantChange((t) => setActiveTenant(t));
     const u2 = subscribeNcrChange((list) => setNcrs(list));
+    const u3 = subscribeNellyVoiceState(setVoiceState);
     return () => {
       u1();
       u2();
+      u3();
     };
   }, []);
 
@@ -138,6 +158,49 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (isAuditVoicePlaying) {
+                stopNellyNarration();
+              } else {
+                void speakNellyNeural({
+                  text: `Executive Audit and Multi-Site Governance Briefing for ${activeTenant.brandName}, site ${activeTenant.siteCode}. Currently tracking ${openNcrCount} open Non-Conformance Reports and ${certs.length} SHA-256 verified training certificates.`,
+                  countryCode: jurisdiction,
+                  lang,
+                  sourceId: 'pillar4-exec-audit-brief',
+                });
+              }
+            }}
+            data-testid="exec-voice-brief-btn"
+            className={`px-3 py-1.5 rounded-xl font-black text-xs flex items-center gap-1.5 transition ${
+              isAuditVoicePlaying
+                ? 'bg-rose-600 text-white'
+                : 'bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/40'
+            }`}
+          >
+            {isAuditVoicePlaying ? (
+              <>
+                <Square className="w-3.5 h-3.5 fill-current" />
+                <span>Stop Voice</span>
+              </>
+            ) : (
+              <>
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>Audit Brief ({resolvedVoice.voiceId})</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenNelly}
+            data-testid="exec-nelly-coach-btn"
+            className="px-3 py-1.5 rounded-xl bg-purple-600/25 hover:bg-purple-600/40 text-purple-200 border border-purple-400/40 font-black text-xs flex items-center gap-2 transition"
+            title="Ask Nelly (OHS Compliance Officer)"
+          >
+            <NellyOHSAvatar size="sm" />
+            <span>Ask OHS Coach Nelly</span>
+          </button>
           {onLaunch3DTour && (
             <button
               type="button"

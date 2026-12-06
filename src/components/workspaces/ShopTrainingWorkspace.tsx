@@ -1,6 +1,7 @@
 import React from 'react';
 import { Utensils, Smile, Video, GraduationCap } from 'lucide-react';
 import { Language } from '../../data/translations';
+import { JurisdictionCode } from '../../data/eastAfricaConfig';
 import { ShopFoodServiceR638 } from '../ShopFoodServiceR638';
 import { CustomerServiceModule } from '../CustomerServiceModule';
 import { VideoTrainingAcademy } from '../training/VideoTrainingAcademy';
@@ -18,6 +19,7 @@ export type ShopTrainingSubTab =
 
 interface ShopTrainingWorkspaceProps {
   lang: Language;
+  jurisdiction?: JurisdictionCode;
   onLanguageChange: (lang: Language) => void;
   activeSubTab: ShopTrainingSubTab;
   onSubTabChange: (sub: ShopTrainingSubTab) => void;
@@ -31,6 +33,7 @@ interface ShopTrainingWorkspaceProps {
 
 export const ShopTrainingWorkspace: React.FC<ShopTrainingWorkspaceProps> = ({
   lang,
+  jurisdiction = 'ZA',
   onLanguageChange,
   activeSubTab,
   onSubTabChange,
@@ -82,6 +85,7 @@ export const ShopTrainingWorkspace: React.FC<ShopTrainingWorkspaceProps> = ({
       {activeSubTab === 'videoAcademy' && (
         <VideoTrainingAcademy
           lang={lang}
+          jurisdiction={jurisdiction}
           onLanguageChange={onLanguageChange}
           autoStartExecutiveTour={autoStartExecutiveTour}
           onExecutiveTourConsumed={onExecutiveTourConsumed}
@@ -99,6 +103,7 @@ export const ShopTrainingWorkspace: React.FC<ShopTrainingWorkspaceProps> = ({
           <StatutoryRightsModule />
           <DemoVideoTab
             lang={lang}
+            jurisdiction={jurisdiction}
             onNavigateTab={(t) => onNavigateTarget(t)}
             onOpenCertModal={onOpenCertModal}
           />
