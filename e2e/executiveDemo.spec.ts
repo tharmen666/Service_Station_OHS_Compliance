@@ -25,7 +25,7 @@ async function openDemo(page: Page) {
 
 test('Executive demo button is on the standard route with the required label and colours', async ({ page }) => {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  const btn = page.getByRole('button', { name: 'Watch 2-Min Executive Demo' });
+  const btn = page.getByRole('button', { name: 'Watch 2.5-Min Executive Demo' });
   await expect(btn).toBeVisible({ timeout: 20000 });
   await expect(btn).toHaveCSS('background-color', 'rgb(6, 78, 59)'); // #064E3B
   await expect(btn).toHaveCSS('border-top-color', 'rgb(217, 119, 6)'); // #D97706

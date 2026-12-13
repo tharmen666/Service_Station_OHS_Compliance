@@ -9,7 +9,7 @@ interface ExecutiveDemoModalProps {
 }
 
 /**
- * Executive demo player. Plays the 2-minute narrated demo.
+ * Executive demo player. Plays the 2.5-minute narrated demo.
  * Closes on the close button, the Escape key, or a click on the backdrop. Playback is paused on close,
  * focus moves into the dialog on open and returns to the previously focused element on close.
  */
@@ -64,7 +64,7 @@ export const ExecutiveDemoModal: React.FC<ExecutiveDemoModalProps> = ({ isOpen, 
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3 border-b border-slate-700 px-4 py-3">
-          <h2 className="text-sm sm:text-base font-extrabold text-white">2-Minute Executive Demo</h2>
+          <h2 className="text-sm sm:text-base font-extrabold text-white">2.5-Minute Executive Demo</h2>
           <button
             ref={closeBtnRef}
             type="button"

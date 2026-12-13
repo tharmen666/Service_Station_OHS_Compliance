@@ -638,7 +638,7 @@ export const App: React.FC = () => {
             data-testid="open-executive-demo-btn"
             className="w-full sm:w-auto max-w-full px-4 py-2 rounded-xl bg-[#064E3B] hover:bg-[#065F46] text-white font-extrabold text-sm border-2 border-[#D97706] shadow-lg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           >
-            Watch 2-Min Executive Demo
+            Watch 2.5-Min Executive Demo
           </button>
         </div>
 

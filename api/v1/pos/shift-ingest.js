@@ -90,6 +90,77 @@ function validateTankReadingsBounds(tanks) {
   }
   return { valid: errors.length === 0, errors };
 }
+function evaluateWetstockDeterministic(input) {
+  const numericFields = [
+    ["tankCapacityL", input.tankCapacityL],
+    ["openingL", input.openingL],
+    ["deliveriesL", input.deliveriesL],
+    ["meteredSalesL", input.meteredSalesL],
+    ["physicalClosingL", input.physicalClosingL],
+    ["tolerancePct", input.tolerancePct]
+  ];
+  if (input.staticToleranceL !== void 0) {
+    numericFields.push(["staticToleranceL", input.staticToleranceL]);
+  }
+  for (const [fieldName, val] of numericFields) {
+    if (typeof val !== "number" || !Number.isFinite(val)) {
+      return {
+        valid: false,
+        errorCode: "NON_FINITE_INPUT",
+        errorMessage: `INVALID_TANK_BOUNDS: ${fieldName} must be a finite number (received ${String(val)}).`
+      };
+    }
+  }
+  if (input.tankCapacityL <= 0) {
+    return {
+      valid: false,
+      errorCode: "INVALID_TANK_CAPACITY",
+      errorMessage: `INVALID_TANK_BOUNDS: tankCapacityL (${input.tankCapacityL}) must be > 0.`
+    };
+  }
+  if (input.tolerancePct < 0 || input.tolerancePct > 1 || input.staticToleranceL !== void 0 && input.staticToleranceL < 0) {
+    return {
+      valid: false,
+      errorCode: "INVALID_TOLERANCE",
+      errorMessage: `INVALID_TOLERANCE: tolerancePct (${input.tolerancePct}) must be within [0, 1] and staticToleranceL must be >= 0.`
+    };
+  }
+  if (input.openingL < 0 || input.deliveriesL < 0 || input.meteredSalesL < 0 || input.physicalClosingL < 0) {
+    return {
+      valid: false,
+      errorCode: "NEGATIVE_VOLUME_INVALID",
+      errorMessage: "INVALID_TANK_BOUNDS: Opening, deliveries, metered sales, and physical closing volumes must all be >= 0."
+    };
+  }
+  if (input.openingL > input.tankCapacityL || input.physicalClosingL > input.tankCapacityL) {
+    return {
+      valid: false,
+      errorCode: "MANUAL_READING_EXCEEDS_CAPACITY",
+      errorMessage: `INVALID_TANK_BOUNDS: Tank ${input.tankId} opening (${input.openingL}L) or closing (${input.physicalClosingL}L) exceeds tank capacity (${input.tankCapacityL}L).`
+    };
+  }
+  if (input.deliveriesL > input.tankCapacityL) {
+    return {
+      valid: false,
+      errorCode: "DELIVERY_EXCEEDS_CAPACITY",
+      errorMessage: `INVALID_TANK_BOUNDS: Tank ${input.tankId} deliveries (${input.deliveriesL}L) exceed tank capacity (${input.tankCapacityL}L).`
+    };
+  }
+  const bookClosingL = Number(
+    (input.openingL + input.deliveriesL - input.meteredSalesL).toFixed(2)
+  );
+  const varianceL = Number((input.physicalClosingL - bookClosingL).toFixed(2));
+  const variancePct = input.meteredSalesL > 0 ? Number((Math.abs(varianceL) / input.meteredSalesL).toFixed(6)) : varianceL === 0 ? 0 : 1;
+  const staticTolL = input.staticToleranceL ?? 0;
+  const status = input.meteredSalesL > 0 ? variancePct <= input.tolerancePct ? "IN_TOLERANCE" : "OUT_OF_TOLERANCE" : Math.abs(varianceL) <= staticTolL ? "IN_TOLERANCE" : "OUT_OF_TOLERANCE";
+  return {
+    valid: true,
+    bookClosingL,
+    varianceL,
+    variancePct,
+    status
+  };
+}
 var TANK_STRAPPING_TABLES = {
   23e3: [
     { mm: 0, litres: 0 },
@@ -275,9 +346,25 @@ function reconcileShift(payload, options) {
   const tankResults = payload.tankReadings.map((tk) => {
     const linkedNozzles = nozzleResults.filter((n) => n.tankId === tk.tankId);
     const netDispensedLitres = linkedNozzles.length > 0 ? Math.round(linkedNozzles.reduce((s, n) => s + n.netDispensedLitres, 0) * 10) / 10 : payload.fuelSalesByGrade.filter((f) => f.fuelGrade === tk.fuelGrade).reduce((s, f) => s + f.posLitresSold, 0);
-    const bookStockLitres = Math.round((tk.openingLitres + tk.deliveryLitres - netDispensedLitres) * 10) / 10;
-    const actualClosingLitres = typeof tk.closingAtgLitres === "number" ? tk.closingAtgLitres : typeof tk.closingManualDipLitres === "number" ? tk.closingManualDipLitres : typeof tk.closingManualDipMm === "number" ? convertDipMmToLitres(tk.closingManualDipMm, tk.tankCapacityLitres) : bookStockLitres;
-    const varianceLitres = Math.round((actualClosingLitres - bookStockLitres) * 10) / 10;
+    const hasExplicitClosing = typeof tk.closingAtgLitres === "number" || typeof tk.closingManualDipLitres === "number" || typeof tk.closingManualDipMm === "number";
+    const rawActualClosing = typeof tk.closingAtgLitres === "number" ? tk.closingAtgLitres : typeof tk.closingManualDipLitres === "number" ? tk.closingManualDipLitres : typeof tk.closingManualDipMm === "number" ? convertDipMmToLitres(tk.closingManualDipMm, tk.tankCapacityLitres) : Math.max(0, Math.round((tk.openingLitres + tk.deliveryLitres - netDispensedLitres) * 10) / 10);
+    const det = evaluateWetstockDeterministic({
+      siteId: payload.siteCode,
+      tankId: tk.tankId,
+      shiftId: payload.shiftId,
+      tankCapacityL: tk.tankCapacityLitres,
+      openingL: tk.openingLitres,
+      deliveriesL: tk.deliveryLitres,
+      meteredSalesL: netDispensedLitres,
+      physicalClosingL: rawActualClosing,
+      tolerancePct: dailyTolPct / 100
+    });
+    if (!det.valid) {
+      throw new Error(det.errorMessage || `INVALID_TANK_BOUNDS: ${det.errorCode}`);
+    }
+    const bookStockLitres = det.bookClosingL;
+    const actualClosingLitres = rawActualClosing;
+    const varianceLitres = det.varianceL;
     const throughputBase = Math.max(netDispensedLitres, 1);
     const variancePercent = Math.round(varianceLitres / throughputBase * 1e4) / 100;
     const hist = options?.rolling30DayHistory?.find((h) => h.tankId === tk.tankId);
@@ -287,7 +374,7 @@ function reconcileShift(payload, options) {
       1
     );
     const rolling30DayDriftPercent = Math.round(rollingVar / rollingThroughput * 1e4) / 100;
-    const dailyThresholdBreached = Math.abs(variancePercent) > dailyTolPct;
+    const dailyThresholdBreached = hasExplicitClosing ? det.status === "OUT_OF_TOLERANCE" : Math.abs(variancePercent) > dailyTolPct;
     const rolling30DayBreached = Math.abs(rolling30DayDriftPercent) > rolling30TolPct;
     const waterStatus = evaluateWaterInterface(tk.waterLevelMm, tk.fuelGrade);
     if (dailyThresholdBreached) {

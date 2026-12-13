@@ -140,12 +140,12 @@ export const DemoVideoTab: React.FC<DemoVideoTabProps> = ({
         </div>
       </div>
 
-      {/* Narrated 2-minute executive demo: the primary player for this tab */}
+      {/* Narrated 2.5-minute executive demo: the primary player for this tab */}
       <section
-        aria-label="2-Minute Executive Demo"
+        aria-label="2.5-Minute Executive Demo"
         className="rounded-2xl bg-slate-900/90 border border-slate-800 p-3 sm:p-4 space-y-3"
       >
-        <h3 className="text-sm font-extrabold text-white">2-Minute Executive Demo (narrated)</h3>
+        <h3 className="text-sm font-extrabold text-white">2.5-Minute Executive Demo (narrated)</h3>
         <video
           data-testid="demo-video-tab-narrated-player"
           className="w-full h-auto rounded-xl bg-black"

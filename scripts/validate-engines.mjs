@@ -310,6 +310,84 @@ try {
   assert.equal(resolvedHandover.auditEvent.eventType, 'VARIANCE_RESOLVED');
   assert.equal(resolvedHandover.record.followUpStatus, 'RESOLVED');
 
+  // 13. Hardened evaluateWetstockDeterministic boundary & NaN/Infinity/tolerance/zero-sales checks
+  const detBase = {
+    siteId: 'STN-ALPHA',
+    tankId: 'TK-01',
+    shiftId: 'SHF-DET-01',
+    tankCapacityL: 30000,
+    openingL: 15000,
+    deliveriesL: 5000,
+    meteredSalesL: 4000,
+    physicalClosingL: 15990,
+    tolerancePct: 0.005, // 0.5%
+  };
+
+  const detOk = mod.evaluateWetstockDeterministic(detBase);
+  assert.equal(detOk.valid, true);
+  assert.equal(detOk.bookClosingL, 16000);
+  assert.equal(detOk.varianceL, -10);
+  assert.equal(detOk.variancePct, 0.0025);
+  assert.equal(detOk.status, 'IN_TOLERANCE');
+
+  const detBreach = mod.evaluateWetstockDeterministic({ ...detBase, physicalClosingL: 15900 });
+  assert.equal(detBreach.valid, true);
+  assert.equal(detBreach.varianceL, -100);
+  assert.equal(detBreach.variancePct, 0.025);
+  assert.equal(detBreach.status, 'OUT_OF_TOLERANCE');
+
+  assert.equal(
+    mod.evaluateWetstockDeterministic({ ...detBase, physicalClosingL: Number.NaN }).errorCode,
+    'NON_FINITE_INPUT'
+  );
+  assert.equal(
+    mod.evaluateWetstockDeterministic({ ...detBase, openingL: Number.POSITIVE_INFINITY }).errorCode,
+    'NON_FINITE_INPUT'
+  );
+  assert.equal(
+    mod.evaluateWetstockDeterministic({ ...detBase, tankCapacityL: 0 }).errorCode,
+    'INVALID_TANK_CAPACITY'
+  );
+  assert.equal(
+    mod.evaluateWetstockDeterministic({ ...detBase, tolerancePct: -0.01 }).errorCode,
+    'INVALID_TOLERANCE'
+  );
+  assert.equal(
+    mod.evaluateWetstockDeterministic({ ...detBase, tolerancePct: 1.5 }).errorCode,
+    'INVALID_TOLERANCE'
+  );
+  assert.equal(
+    mod.evaluateWetstockDeterministic({ ...detBase, meteredSalesL: -1 }).errorCode,
+    'NEGATIVE_VOLUME_INVALID'
+  );
+  assert.equal(
+    mod.evaluateWetstockDeterministic({ ...detBase, physicalClosingL: 31000 }).errorCode,
+    'MANUAL_READING_EXCEEDS_CAPACITY'
+  );
+  assert.equal(
+    mod.evaluateWetstockDeterministic({ ...detBase, deliveriesL: 32000 }).errorCode,
+    'DELIVERY_EXCEEDS_CAPACITY'
+  );
+
+  // Zero-sales static check: strict by default, respects optional staticToleranceL when set
+  const zeroSalesStrict = mod.evaluateWetstockDeterministic({
+    ...detBase,
+    deliveriesL: 0,
+    meteredSalesL: 0,
+    physicalClosingL: 14998,
+  });
+  assert.equal(zeroSalesStrict.variancePct, 1);
+  assert.equal(zeroSalesStrict.status, 'OUT_OF_TOLERANCE');
+
+  const zeroSalesWithStaticTol = mod.evaluateWetstockDeterministic({
+    ...detBase,
+    deliveriesL: 0,
+    meteredSalesL: 0,
+    physicalClosingL: 14998,
+    staticToleranceL: 5,
+  });
+  assert.equal(zeroSalesWithStaticTol.status, 'IN_TOLERANCE');
+
   console.log('ALL DETERMINISTIC WETSTOCK, POS ADAPTER & GUARDRAIL ASSERTIONS PASSED!');
 } finally {
   if (fs.existsSync(tmpBundle)) {
