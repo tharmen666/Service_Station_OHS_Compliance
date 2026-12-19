@@ -8,6 +8,12 @@ import {
   GearState,
 } from '../gearStore';
 import {
+  CharterSnapshot,
+  ensureCharterInitialized,
+  getCachedAuthorizationSnapshot,
+  subscribeCharterChange,
+} from '../lib/gear-ato-charter';
+import {
   Settings,
   X,
   ShieldCheck,
@@ -31,13 +37,21 @@ export const GearPillarSettingsModal: React.FC<GearPillarSettingsModalProps> = (
   onClose,
 }) => {
   const [gearState, setGearState] = useState<GearState>(getGearState());
+  const [atoSnap, setAtoSnap] = useState<CharterSnapshot | null>(() =>
+    getCachedAuthorizationSnapshot()
+  );
 
   useEffect(() => {
     setGearState(getGearState());
     const unsubscribe = subscribeGearChange((newState) => {
       setGearState(newState);
     });
-    return () => unsubscribe();
+    const unsubAto = subscribeCharterChange(setAtoSnap);
+    void ensureCharterInitialized().then(() => setAtoSnap(getCachedAuthorizationSnapshot()));
+    return () => {
+      unsubscribe();
+      unsubAto();
+    };
   }, []);
 
   if (!isOpen) return null;
@@ -94,6 +108,27 @@ export const GearPillarSettingsModal: React.FC<GearPillarSettingsModalProps> = (
         {/* Modal Body */}
         <div className="p-6 space-y-8 flex-1">
           {/* Top Overall Health Index Banner */}
+          {atoSnap && (
+            <div
+              data-testid="gear-modal-ato-strip"
+              className={`px-4 py-2.5 rounded-2xl border text-xs font-bold flex flex-wrap items-center justify-between gap-2 ${
+                atoSnap.verification.valid
+                  ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                  : 'bg-rose-950/60 border-rose-500/60 text-rose-200'
+              }`}
+            >
+              <span>
+                {atoSnap.verification.valid
+                  ? `System Charter (ATO): CHAIN INTACT • CONFIG MATCH (${atoSnap.verification.active_auth_id})`
+                  : `System Charter (ATO): FAIL-CLOSED LOCKED • ${atoSnap.verification.reason || 'MISSING'}`}
+              </span>
+              {atoSnap.verification.active_auth_hash && (
+                <code className="text-[11px] font-mono text-cyan-300">
+                  {atoSnap.verification.active_auth_hash.slice(0, 14)}...
+                </code>
+              )}
+            </div>
+          )}
           <div className="p-5 rounded-2xl bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 border border-slate-800 flex flex-col md:flex-row items-center justify-between gap-4 shadow-inner">
             <div className="flex items-center gap-4">
               <div className="relative w-20 h-20 flex items-center justify-center">

@@ -12,6 +12,8 @@ import {
   FileDown,
   Volume2,
   Square,
+  FileKey2,
+  ShieldAlert,
 } from 'lucide-react';
 import { Language } from '../../data/translations';
 import { JurisdictionCode } from '../../data/eastAfricaConfig';
@@ -45,9 +47,17 @@ import {
   AuditEventLogEntry,
 } from '../../lib/wetstockAuditLedger';
 import { hashAuditSignature } from '../../popiActCompliance';
+import {
+  CharterSnapshot,
+  enforceAuthorizationGate,
+  ensureCharterInitialized,
+  getCachedAuthorizationSnapshot,
+  subscribeCharterChange,
+} from '../../lib/gear-ato-charter';
+import { SystemCharterPanel } from '../SystemCharterPanel';
 import { NellyOHSAvatar } from '../NellyOHSAvatar';
 
-export type ExecutiveAuditSubTab = 'overview' | 'ncrTracker' | 'certificates';
+export type ExecutiveAuditSubTab = 'overview' | 'ncrTracker' | 'certificates' | 'systemCharter';
 
 interface ExecutiveAuditWorkspaceProps {
   lang: Language;
@@ -86,6 +96,10 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
   const [closingNcrUser, setClosingNcrUser] = useState<string>('Section 16.2 OHS Manager');
   const [voiceState, setVoiceState] = useState(getNellyVoiceState);
   const [auditEvents, setAuditEvents] = useState<AuditEventLogEntry[]>(() => getAuditEventTrail());
+  const [charterSnap, setCharterSnap] = useState<CharterSnapshot | null>(() =>
+    getCachedAuthorizationSnapshot()
+  );
+  const [ncrGateError, setNcrGateError] = useState<string>('');
 
   const resolvedVoice = resolveMaleNeuralVoice(jurisdiction, lang);
   const isAuditVoicePlaying =
@@ -96,11 +110,14 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
     const u2 = subscribeNcrChange((list) => setNcrs(list));
     const u3 = subscribeNellyVoiceState(setVoiceState);
     const u4 = subscribeWetstockAuditLedger((ledger) => setAuditEvents(ledger.events));
+    const u5 = subscribeCharterChange((snap) => setCharterSnap(snap));
+    void ensureCharterInitialized().then(() => setCharterSnap(getCachedAuthorizationSnapshot()));
     return () => {
       u1();
       u2();
       u3();
       u4();
+      u5();
     };
   }, []);
 
@@ -121,19 +138,32 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
   });
 
   const handleCloseNcr = async (ncr: NonConformanceReport) => {
-    const ts = new Date().toISOString();
-    let sig = `NCR-CLOSE-${ncr.id}`;
+    setNcrGateError('');
     try {
-      sig = await hashAuditSignature(`${ncr.id}|${closingNcrUser}|${ts}`);
-    } catch {
-      // ignore
+      const gate = await enforceAuthorizationGate('NCR_COMPLIANCE_SIGNOFF', {
+        actor: closingNcrUser.trim() || 'OHS Manager',
+      });
+      const ts = new Date().toISOString();
+      let sig = `NCR-CLOSE-${ncr.id}`;
+      try {
+        sig = await hashAuditSignature(`${ncr.id}|${closingNcrUser}|${gate.active_auth_hash}|${ts}`);
+      } catch {
+        // ignore
+      }
+      updateNcrStatus(ncr.id, 'CLOSED', {
+        resolvedBy: closingNcrUser.trim() || 'OHS Manager',
+        closureNotes: 'Verified and closed under Section 16.2 governance',
+        sha256Signature: sig,
+        parent_auth_hash: gate.active_auth_hash || undefined,
+        parent_auth_id: gate.active_auth_id || undefined,
+      });
+    } catch (err: any) {
+      setNcrGateError(err?.message || 'AUTHORIZATION_REQUIRED_OR_DRIFTED');
     }
-    updateNcrStatus(ncr.id, 'CLOSED', {
-      resolvedBy: closingNcrUser.trim() || 'OHS Manager',
-      closureNotes: 'Verified and closed under Section 16.2 governance',
-      sha256Signature: sig,
-    });
   };
+
+  const atoValid = charterSnap ? charterSnap.verification.valid : true;
+  const atoReason = charterSnap?.verification.reason;
 
   return (
     <div className="space-y-6" data-testid="pillar-workspace-executive-audit">
@@ -144,6 +174,7 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
             { id: 'overview' as const, label: 'Multi-Site Roll-Up & Briefing', icon: LayoutDashboard },
             { id: 'ncrTracker' as const, label: `Automated NCRs (${openNcrCount} Open)`, icon: AlertOctagon },
             { id: 'certificates' as const, label: 'SHA-256 Certificates & Dossiers', icon: Award },
+            { id: 'systemCharter' as const, label: 'System Charter (ATO)', icon: FileKey2 },
           ].map((tab) => {
             const Icon = tab.icon;
             return (
@@ -160,6 +191,13 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
               >
                 <Icon className="w-4 h-4" />
                 <span>{tab.label}</span>
+                {tab.id === 'systemCharter' && (
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      atoValid ? 'bg-emerald-400' : 'bg-rose-500 animate-pulse'
+                    }`}
+                  />
+                )}
               </button>
             );
           })}
@@ -225,6 +263,43 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
           </span>
         </div>
       </div>
+
+      {/* Compact ATO Charter Status Strip */}
+      {activeSubTab !== 'systemCharter' && charterSnap && (
+        <div
+          data-testid="exec-ato-status-strip"
+          className={`px-4 py-2.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+            atoValid
+              ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-200'
+              : 'bg-rose-950/50 border-rose-500/60 text-rose-200'
+          }`}
+        >
+          <div className="flex items-center gap-2 font-black">
+            {atoValid ? (
+              <ShieldCheck className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+            ) : (
+              <ShieldAlert className="w-4 h-4 text-rose-400 flex-shrink-0" />
+            )}
+            <span>
+              {atoValid
+                ? `ATO Charter: CHAIN INTACT • CONFIG MATCH (${charterSnap.verification.active_auth_id})`
+                : `ATO Charter: FAIL-CLOSED LOCKED • ${atoReason || 'MISSING'}`}
+            </span>
+            {charterSnap.verification.active_record?.is_demo_seed && (
+              <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 text-[10px] font-black">
+                DEMO SEED
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => onSubTabChange('systemCharter')}
+            className="px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-300 border border-slate-700 font-black text-[11px]"
+          >
+            Open System Charter (ATO)
+          </button>
+        </div>
+      )}
 
       {activeSubTab === 'overview' && (
         <div className="space-y-6">
@@ -400,6 +475,23 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
             </div>
           </div>
 
+          {ncrGateError && (
+            <div
+              role="alert"
+              data-testid="ncr-ato-blocked-banner"
+              className="p-3.5 rounded-2xl bg-rose-950/60 border border-rose-500/70 text-rose-200 text-xs font-bold flex flex-wrap items-center justify-between gap-2"
+            >
+              <span>{ncrGateError}</span>
+              <button
+                type="button"
+                onClick={() => onSubTabChange('systemCharter')}
+                className="px-3 py-1 rounded-lg bg-slate-900 text-amber-300 border border-amber-500/40 font-black text-[11px]"
+              >
+                Manage Charter (ATO)
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center gap-2 text-xs">
             <label className="text-slate-300 font-bold">Closing Authority:</label>
             <input
@@ -462,6 +554,11 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
                   <span>Statute: {ncr.statutoryReference}</span>
                   {ncr.sha256Signature && (
                     <span className="text-emerald-400">SHA-256: {ncr.sha256Signature.slice(0, 14)}...</span>
+                  )}
+                  {ncr.parent_auth_hash && (
+                    <span className="text-cyan-300">
+                      ATO: {ncr.parent_auth_id || 'CHARTER'} ({ncr.parent_auth_hash.slice(0, 12)}...)
+                    </span>
                   )}
                 </div>
               </div>
@@ -552,6 +649,11 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
                   </div>
                   <div className="flex items-center gap-2 font-mono">
                     <span>{c.score}/{c.totalQuestions} ({c.percentage}%)</span>
+                    {c.parent_auth_hash && (
+                      <span className="text-cyan-300 text-[11px]">
+                        ATO: {c.parent_auth_hash.slice(0, 10)}...
+                      </span>
+                    )}
                     {c.verifiedBySupervisor && (
                       <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold flex items-center gap-1">
                         <CheckCircle2 className="w-3 h-3" /> Verified
@@ -564,6 +666,8 @@ export const ExecutiveAuditWorkspace: React.FC<ExecutiveAuditWorkspaceProps> = (
           )}
         </div>
       )}
+
+      {activeSubTab === 'systemCharter' && <SystemCharterPanel />}
     </div>
   );
 };

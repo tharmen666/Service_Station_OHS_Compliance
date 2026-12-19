@@ -1,4 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import {
+  buildSection0AuthorizationAnchor,
+  CharterSnapshot,
+  enforceAuthorizationGate,
+  ensureCharterInitialized,
+  getCachedAuthorizationSnapshot,
+  subscribeCharterChange,
+} from '../lib/gear-ato-charter';
 import { 
   FileSpreadsheet, 
   X, 
@@ -37,6 +45,19 @@ export const CorporateStewardshipExporter: React.FC<CorporateStewardshipExporter
   const [dossierHash] = useState<string>(
     'BRAND-DOSSIER-' + Math.random().toString(36).substring(2, 9).toUpperCase() + '-' + Date.now().toString(36).toUpperCase()
   );
+  const [atoSnap, setAtoSnap] = useState<CharterSnapshot | null>(() =>
+    getCachedAuthorizationSnapshot()
+  );
+  const [exportGateError, setExportGateError] = useState<string>('');
+
+  useEffect(() => {
+    const unsub = subscribeCharterChange(setAtoSnap);
+    if (isOpen) {
+      setExportGateError('');
+      void ensureCharterInitialized().then(() => setAtoSnap(getCachedAuthorizationSnapshot()));
+    }
+    return unsub;
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -55,12 +76,41 @@ export const CorporateStewardshipExporter: React.FC<CorporateStewardshipExporter
     tierBadgeStyle = 'bg-amber-500/20 text-amber-300 border-amber-500/40';
   }
 
-  const handlePrint = () => {
-    window.print();
+  const section0 = buildSection0AuthorizationAnchor(atoSnap?.verification);
+
+  const handlePrint = async () => {
+    setExportGateError('');
+    try {
+      await enforceAuthorizationGate('AUDIT_PACK_EXPORT', { actor: 'Corporate Stewardship Exporter' });
+      window.print();
+    } catch (err: any) {
+      setExportGateError(err?.message || 'AUTHORIZATION_REQUIRED_OR_DRIFTED');
+    }
   };
 
-  const handleDownloadJson = () => {
+  const handleDownloadJson = async () => {
+    setExportGateError('');
+    let gate;
+    try {
+      gate = await enforceAuthorizationGate('AUDIT_PACK_EXPORT', {
+        actor: 'Corporate Stewardship Exporter',
+      });
+    } catch (err: any) {
+      setExportGateError(err?.message || 'AUTHORIZATION_REQUIRED_OR_DRIFTED');
+      return;
+    }
+
+    const s0 = buildSection0AuthorizationAnchor(gate);
     const dossierData = {
+      section_0_system_authorization: {
+        title: s0.title,
+        active_auth_id: s0.authId,
+        parent_auth_hash: s0.parentAuthHash,
+        config_fingerprint_sha256: s0.configFingerprint,
+        approver: s0.approver,
+        validity_window_utc: s0.validityWindowUtc,
+        is_demo_seed: s0.isDemoSeed,
+      },
       title: "Oil Brand Monthly Compliance Dossier",
       brand: brandName,
       site_code: siteCode,
@@ -71,6 +121,7 @@ export const CorporateStewardshipExporter: React.FC<CorporateStewardshipExporter
       sans_10089_alignment: "Not verified - pending competent-person review",
       sans_10263_spill_readiness: "Not verified - pending competent-person review",
       hitl_cert_audit_hash: dossierHash,
+      parent_auth_hash: gate.active_auth_hash,
       popia_data_minimisation_notice: "POPIA Act 4 of 2013 Section 10 & 14: Exported dossier excludes personal employee ID numbers, private contact details, and named driver PDP numbers.",
       timestamp: new Date().toISOString()
     };
@@ -144,6 +195,33 @@ export const CorporateStewardshipExporter: React.FC<CorporateStewardshipExporter
                 </div>
               </div>
             </div>
+
+            {/* Section 0: System Authorization & Evidence Anchor */}
+            <div
+              data-testid="dossier-section-0"
+              className="p-4 rounded-2xl bg-slate-900 border border-cyan-500/40 text-xs space-y-1 font-mono"
+            >
+              <div className="font-black text-cyan-300 uppercase tracking-wider">
+                Section 0: System Authorization &amp; Evidence Anchor
+              </div>
+              <div className="text-slate-200 flex flex-wrap gap-x-4 gap-y-1">
+                <span>Charter: <strong className="text-amber-300">{section0.authId}</strong></span>
+                <span>Short Hash: <strong className="text-emerald-300">{section0.shortHash}</strong></span>
+                <span>Demo Seed: {section0.isDemoSeed ? 'YES' : 'NO'}</span>
+              </div>
+              <div className="text-[11px] text-slate-400 break-all">
+                parent_auth_hash: {section0.parentAuthHash}
+              </div>
+            </div>
+
+            {exportGateError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-rose-950/70 border border-rose-500/70 text-rose-200 text-xs font-bold"
+              >
+                {exportGateError}
+              </div>
+            )}
 
             {/* Site Credentials */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">

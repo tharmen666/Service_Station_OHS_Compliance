@@ -20,6 +20,10 @@ import { StatutoryComplianceResponse } from '../api/compliance';
 import { hashAuditSignature } from '../popiActCompliance';
 import { getActiveTenant } from '../multiTenantConfig';
 import { downloadStatutoryPdf } from '../lib/pdfGenerator';
+import {
+  buildSection0AuthorizationAnchor,
+  enforceAuthorizationGate,
+} from '../lib/gear-ato-charter';
 
 export const AUDIT_LOG_STORAGE_KEY = 'forecourt_statutory_audit_log_v1';
 
@@ -31,6 +35,8 @@ export interface PersistedAuditLogRecord {
   user: string;
   timestamp: string;
   popiaSignatureHash: string;
+  parent_auth_hash?: string;
+  parent_auth_id?: string;
 }
 
 export function getPersistedAuditLogs(): PersistedAuditLogRecord[] {
@@ -138,23 +144,40 @@ export const StatutoryDocGeneratorModal: React.FC<StatutoryDocGeneratorModalProp
 
   const handleExportAuditLog = async () => {
     if (!docResponse?.document || !canExport) return;
+    setGenError(null);
+    let gate;
+    try {
+      gate = await enforceAuthorizationGate('AUDIT_PACK_EXPORT', {
+        actor: reviewerName.trim(),
+      });
+    } catch (err: any) {
+      setGenError(err?.message || 'AUTHORIZATION_REQUIRED_OR_DRIFTED');
+      return;
+    }
+
     const reviewedAt = new Date().toISOString();
+    const section0 = buildSection0AuthorizationAnchor(gate);
 
     // SHA-256 integrity digest of the audit signature (POPIA Condition 7 / Section 19 integrity safeguard)
     const timestamp = new Date().toISOString();
     const signatureDigest = await hashAuditSignature(
-      `STATUTORY_DOC_${taskType}_${siteContext}_${timestamp}`
+      `STATUTORY_DOC_${taskType}_${siteContext}_${gate.active_auth_hash || ''}_${timestamp}`
     );
 
     const recordId =
       docResponse.metadata.governance?.recordId ||
       `DEMO-EPHEMERAL-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
 
-    const exportContent = `${docResponse.document}
+    const exportContent = `${section0.markdownLines.join('\n')}
+
+---
+
+${docResponse.document}
 
 ---
 ### POPIA & STATUTORY AUDIT LEDGER TRAIL
 - **Record ID**: \`${recordId}\`
+- **Parent Auth Hash (ATO SHA-256)**: \`${gate.active_auth_hash || 'NONE'}\`
 - **Audit Signature (SHA-256)**: \`${signatureDigest}\`
 - **Digest Standard**: SHA-256
 - **Timestamp**: ${timestamp}
@@ -183,6 +206,8 @@ export const StatutoryDocGeneratorModal: React.FC<StatutoryDocGeneratorModalProp
       user: reviewerName.trim(),
       timestamp,
       popiaSignatureHash: signatureDigest,
+      parent_auth_hash: gate.active_auth_hash || undefined,
+      parent_auth_id: gate.active_auth_id || undefined,
     };
     const existing = getPersistedAuditLogs();
     const updated = [record, ...existing];
@@ -195,13 +220,27 @@ export const StatutoryDocGeneratorModal: React.FC<StatutoryDocGeneratorModalProp
     setExportedAudit(true);
   };
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     if (!docResponse?.document) return;
-    downloadStatutoryPdf(
-      `Forecourt_Statutory_${taskType.replace(/\s+/g, '_')}.pdf`,
-      `${taskType} — ${siteContext}`,
-      docResponse.document
-    );
+    setGenError(null);
+    try {
+      const gate = await enforceAuthorizationGate('AUDIT_PACK_EXPORT', {
+        actor: reviewerName.trim() || 'Statutory Doc Operator',
+      });
+      downloadStatutoryPdf(
+        `Forecourt_Statutory_${taskType.replace(/\s+/g, '_')}.pdf`,
+        `${taskType} — ${siteContext}`,
+        docResponse.document,
+        {
+          authId: gate.active_auth_id || 'UNVERIFIED',
+          parentAuthHash: gate.active_auth_hash || 'NONE',
+          configFingerprint: gate.active_record?.config_fingerprint_sha256,
+          approverName: gate.active_record?.approver.full_name,
+        }
+      );
+    } catch (err: any) {
+      setGenError(err?.message || 'AUTHORIZATION_REQUIRED_OR_DRIFTED');
+    }
   };
 
   const hazardPresets = [

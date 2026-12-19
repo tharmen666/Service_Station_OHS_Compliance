@@ -23,6 +23,7 @@ import { stopNellyNarration } from './lib/neuralVoiceEngine';
 import { getActiveTenant, subscribeTenantChange, switchTenantBrand } from './multiTenantConfig';
 import { verifyPOPIAEncryption } from './popiActCompliance';
 import { getNcrs, subscribeNcrChange } from './lib/ncrStore';
+import { ensureCharterInitialized } from './lib/gear-ato-charter';
 import {
   ForecourtFuelOpsWorkspace,
   ForecourtSubTab,
@@ -150,6 +151,7 @@ export const App: React.FC = () => {
   const popiaStatus = verifyPOPIAEncryption();
 
   useEffect(() => {
+    void ensureCharterInitialized();
     const unsubTenant = subscribeTenantChange((ten) => setActiveTenantState(ten));
     const unsubNcr = subscribeNcrChange((list) =>
       setOpenNcrCount(list.filter((n) => n.status !== 'CLOSED').length)

@@ -22,6 +22,10 @@ export interface GovernanceRecord {
   recordId?: string;
   /** Where the record lives: durable PostgreSQL, or an ephemeral in-memory ledger (not an audit trail). */
   recordStore?: 'postgres' | 'memory-ephemeral';
+  /** Active Zero Trust System Charter (ATO) anchor hash stamped on issuance. */
+  parentAuthHash?: string;
+  /** Active Zero Trust System Charter (ATO) identifier. */
+  activeAuthId?: string;
 }
 
 export async function buildGovernanceRecord(params: {

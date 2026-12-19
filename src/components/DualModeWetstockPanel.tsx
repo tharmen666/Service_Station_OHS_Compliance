@@ -16,6 +16,7 @@ import {
 import { hashAuditSignature } from '../popiActCompliance';
 import { getActiveTenant } from '../multiTenantConfig';
 import { closeShiftHandover } from '../lib/wetstockAuditLedger';
+import { enforceAuthorizationGate } from '../lib/gear-ato-charter';
 
 export const WETSTOCK_ROLLOVER_STORAGE_KEY = 'forecourt_wetstock_rollover_v1';
 
@@ -51,6 +52,8 @@ export interface ShiftRolloverAuditEntry {
   varianceLitres: number;
   variancePercent: number;
   sha256Hash: string;
+  parent_auth_hash?: string;
+  parent_auth_id?: string;
   timestamp: string;
 }
 
@@ -219,6 +222,19 @@ export const DualModeWetstockPanel: React.FC = () => {
       return;
     }
     setBoundsError('');
+    let gateHash: string | undefined;
+    let gateId: string | undefined;
+    try {
+      const gate = await enforceAuthorizationGate('SHIFT_ROLLOVER_SEAL', {
+        actor: 'Forecourt Shift Supervisor',
+      });
+      gateHash = gate.active_auth_hash || undefined;
+      gateId = gate.active_auth_id || undefined;
+    } catch (err: any) {
+      setBoundsError(err?.message || 'AUTHORIZATION_REQUIRED_OR_DRIFTED');
+      return;
+    }
+
     const nowIso = new Date().toISOString();
     const lockedDip = tank.closingDipLitres;
     const lockedMeter = tank.closingMeterTotalizer;
@@ -227,7 +243,7 @@ export const DualModeWetstockPanel: React.FC = () => {
     let sha256Hash = `ROLLOVER-${activeTankId}-S${tank.shiftNumber}-${Date.now()}`;
     try {
       sha256Hash = await hashAuditSignature(
-        `${activeTankId}|S${tank.shiftNumber}|DIP:${lockedDip}|METER:${lockedMeter}|VAR:${metrics.varianceLitres}|${nowIso}`
+        `${activeTankId}|S${tank.shiftNumber}|DIP:${lockedDip}|METER:${lockedMeter}|VAR:${metrics.varianceLitres}|${gateHash || ''}|${nowIso}`
       );
     } catch {
       // keep fallback hash if subtle crypto unavailable
@@ -244,6 +260,8 @@ export const DualModeWetstockPanel: React.FC = () => {
       varianceLitres: metrics.varianceLitres,
       variancePercent: metrics.variancePercent,
       sha256Hash,
+      ...(gateHash ? { parent_auth_hash: gateHash } : {}),
+      ...(gateId ? { parent_auth_id: gateId } : {}),
       timestamp: nowIso,
     };
 
@@ -287,6 +305,8 @@ export const DualModeWetstockPanel: React.FC = () => {
       toleranceLitres: 50,
       notes: `${mode} rollover on ${activeTankId} (SHA-256: ${sha256Hash.slice(0, 12)})`,
       sha256Signature: sha256Hash,
+      parent_auth_hash: gateHash,
+      parent_auth_id: gateId,
     });
 
     try {

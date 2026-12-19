@@ -173,6 +173,10 @@ export interface NellyQueryResponse {
   } | null;
   temperature: number;
   disclaimer: string;
+  advisoryBoundary?: {
+    advisoryOnly: boolean;
+    prohibits: string[];
+  };
 }
 
 const NO_SOURCE_FALLBACK =
@@ -245,6 +249,10 @@ export async function processNellyQuery(reqBody: NellyQueryRequest): Promise<Nel
       ccpStatus: null,
       temperature: 0.0,
       disclaimer: GUIDANCE_DISCLAIMER,
+      advisoryBoundary: {
+        advisoryOnly: true,
+        prohibits: ['AUTONOMOUS_INCIDENT_SIGNOFF', 'UNCITED_STATUTORY_ADVICE'],
+      },
     };
   }
 
@@ -286,6 +294,10 @@ export async function processNellyQuery(reqBody: NellyQueryRequest): Promise<Nel
     ccpStatus,
     temperature: 0.0,
     disclaimer: GUIDANCE_DISCLAIMER,
+    advisoryBoundary: {
+      advisoryOnly: true,
+      prohibits: ['AUTONOMOUS_INCIDENT_SIGNOFF', 'UNCITED_STATUTORY_ADVICE'],
+    },
   };
 }
 

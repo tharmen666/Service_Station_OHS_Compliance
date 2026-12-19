@@ -63,6 +63,7 @@ import {
   AuditEventLogEntry,
 } from '../../lib/wetstockAuditLedger';
 import { hashAuditSignature } from '../../popiActCompliance';
+import { enforceAuthorizationGate } from '../../lib/gear-ato-charter';
 
 export type ShiftWetstockSubTab = 'shiftCashUp' | 'posImport' | 'varianceEngine';
 
@@ -431,6 +432,19 @@ export const ShiftWetstockWorkspace: React.FC<ShiftWetstockWorkspaceProps> = ({
 
   const handleCloseShiftHandover = async () => {
     setStep3Message(null);
+    let gate;
+    try {
+      gate = await enforceAuthorizationGate('SHIFT_HANDOVER_SEAL', {
+        actor: handoverActor || 'Forecourt Shift Cashier',
+      });
+    } catch (err: any) {
+      setStep3Message({
+        ok: false,
+        text: err?.message || 'AUTHORIZATION_REQUIRED_OR_DRIFTED',
+      });
+      return;
+    }
+
     const shiftId = reconReport?.shiftId || parsedPayload?.shiftId || 'SHF-CURRENT-01';
     const totalVarLitres = reconReport
       ? Math.round(reconReport.tankResults.reduce((s, tk) => s + tk.varianceLitres, 0) * 10) / 10
@@ -445,7 +459,9 @@ export const ShiftWetstockWorkspace: React.FC<ShiftWetstockWorkspaceProps> = ({
     const ts = new Date().toISOString();
     let sig = `HANDOVER-${shiftId}-${Date.now()}`;
     try {
-      sig = await hashAuditSignature(`${tenant.siteCode}|${shiftId}|${handoverActor}|${totalVarLitres}|${ts}`);
+      sig = await hashAuditSignature(
+        `${tenant.siteCode}|${shiftId}|${handoverActor}|${totalVarLitres}|${gate.active_auth_hash || ''}|${ts}`
+      );
     } catch {
       // fallback
     }
@@ -462,24 +478,31 @@ export const ShiftWetstockWorkspace: React.FC<ShiftWetstockWorkspaceProps> = ({
       linkedNcrIds: reconReport?.generatedNcrs.map((n) => n.id) || [],
       notes: handoverNote.trim() || undefined,
       sha256Signature: sig,
+      parent_auth_hash: gate.active_auth_hash || undefined,
+      parent_auth_id: gate.active_auth_id || undefined,
     });
 
     setStep3Message({
       ok: !hasOpenDiscrepancy,
       text:
         res.auditEvent.eventType === 'VARIANCE_OPEN_INVESTIGATION'
-          ? `Shift handover closed & logged as VARIANCE_OPEN_INVESTIGATION (${res.record.varianceLitres} L variance, owner: ${res.record.assignedOwner}). Variance remains OPEN until supervisor investigation sign-off.`
-          : `Shift handover closed cleanly (${res.auditEvent.eventType}, SHA-256: ${sig.slice(0, 14)}...).`,
+          ? `Shift handover closed & logged as VARIANCE_OPEN_INVESTIGATION (${res.record.varianceLitres} L variance, owner: ${res.record.assignedOwner}, ATO: ${gate.active_auth_hash?.slice(0, 10)}...). Variance remains OPEN until supervisor investigation sign-off.`
+          : `Shift handover closed cleanly (${res.auditEvent.eventType}, SHA-256: ${sig.slice(0, 14)}..., ATO: ${gate.active_auth_hash?.slice(0, 10)}...).`,
     });
   };
 
   const handleResolveInvestigation = async (recordId: string) => {
     setStep3Message(null);
     try {
+      const gate = await enforceAuthorizationGate('VARIANCE_INVESTIGATION_SIGNOFF', {
+        actor: supervisorName || 'Section 16.2 Authorized Supervisor',
+      });
       const ts = new Date().toISOString();
       let sig = `RES-${recordId}`;
       try {
-        sig = await hashAuditSignature(`${recordId}|${supervisorName}|${supervisorRootCause}|${ts}`);
+        sig = await hashAuditSignature(
+          `${recordId}|${supervisorName}|${supervisorRootCause}|${gate.active_auth_hash || ''}|${ts}`
+        );
       } catch {
         // fallback
       }
@@ -489,13 +512,15 @@ export const ShiftWetstockWorkspace: React.FC<ShiftWetstockWorkspaceProps> = ({
         rootCause: supervisorRootCause,
         correctiveAction: supervisorCorrective || 'Dip & meter calibration verified by supervisor.',
         sha256Signature: sig,
+        parent_auth_hash: gate.active_auth_hash || undefined,
+        parent_auth_id: gate.active_auth_id || undefined,
       });
       setSupervisorName('');
       setSupervisorRootCause('');
       setSupervisorCorrective('');
       setStep3Message({
         ok: true,
-        text: `Supervisor investigation sign-off complete: ${res.auditEvent.eventType} logged by ${res.record.resolvedBySupervisor}.`,
+        text: `Supervisor investigation sign-off complete: ${res.auditEvent.eventType} logged by ${res.record.resolvedBySupervisor} (ATO: ${gate.active_auth_hash?.slice(0, 10)}...).`,
       });
     } catch (err: any) {
       setStep3Message({

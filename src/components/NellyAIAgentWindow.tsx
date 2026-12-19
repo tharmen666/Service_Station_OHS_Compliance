@@ -203,6 +203,12 @@ export const NellyAIAgentWindow: React.FC<NellyAIAgentWindowProps> = ({
                 <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 text-[10px] font-bold border border-purple-500/30">
                   OHS Officer
                 </span>
+                <span
+                  data-testid="nelly-ato-advisory-pill"
+                  className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-bold border border-emerald-500/30"
+                >
+                  ATO: Advisory-Only
+                </span>
               </div>
               <p
                 data-testid="nelly-drawer-voice-label"

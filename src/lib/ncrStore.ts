@@ -34,6 +34,8 @@ export interface NonConformanceReport {
   resolvedBy?: string;
   closureNotes?: string;
   sha256Signature?: string;
+  parent_auth_hash?: string;
+  parent_auth_id?: string;
 }
 
 const NCR_STORAGE_KEY = 'forecourt_ncr_ledger_v1';
@@ -113,7 +115,13 @@ export function addNcrs(incoming: NonConformanceReport[]): NonConformanceReport[
 export function updateNcrStatus(
   id: string,
   status: NcrStatus,
-  opts?: { resolvedBy?: string; closureNotes?: string; sha256Signature?: string }
+  opts?: {
+    resolvedBy?: string;
+    closureNotes?: string;
+    sha256Signature?: string;
+    parent_auth_hash?: string;
+    parent_auth_id?: string;
+  }
 ): NonConformanceReport[] {
   const existing = readStorage();
   const updated = existing.map((item) => {
@@ -125,6 +133,8 @@ export function updateNcrStatus(
       resolvedBy: opts?.resolvedBy ?? item.resolvedBy,
       closureNotes: opts?.closureNotes ?? item.closureNotes,
       sha256Signature: opts?.sha256Signature ?? item.sha256Signature,
+      parent_auth_hash: opts?.parent_auth_hash ?? item.parent_auth_hash,
+      parent_auth_id: opts?.parent_auth_id ?? item.parent_auth_id,
     };
   });
   writeStorage(updated);

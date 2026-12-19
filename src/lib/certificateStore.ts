@@ -1,4 +1,8 @@
 import { assessmentQuestions } from '../data/assessmentData';
+import {
+  AuthorizationGateError,
+  getCachedAuthorizationSnapshot,
+} from './gear-ato-charter';
 
 export const PASS_MARK = 80; // 80% minimum statutory pass mark (confirmable with client)
 
@@ -17,6 +21,8 @@ export interface IssuedCertificateRecord {
   supervisorName?: string;
   supervisorRegNo?: string;
   verifiedAt?: string;
+  parent_auth_hash?: string;
+  parent_auth_id?: string;
 }
 
 const CERT_STORAGE_KEY = 'forecourt_issued_certificates_v1';
@@ -97,6 +103,8 @@ export function issueAndStoreCertificate(params: {
   totalQuestions: number;
   answeredCount?: number;
   siteName: string;
+  parent_auth_hash?: string;
+  parent_auth_id?: string;
 }): IssuedCertificateRecord | null {
   const denominator = params.totalQuestions > 0 ? params.totalQuestions : assessmentQuestions.length;
   const percentage = Math.round((params.score / denominator) * 100);
@@ -104,6 +112,21 @@ export function issueAndStoreCertificate(params: {
   if (percentage < PASS_MARK) {
     return null;
   }
+
+  const cachedSnap = getCachedAuthorizationSnapshot();
+  if (!params.parent_auth_hash && cachedSnap && !cachedSnap.verification.valid) {
+    throw new AuthorizationGateError(
+      cachedSnap.verification.reason ?? 'MISSING',
+      'CERTIFICATE_ISSUANCE',
+      cachedSnap.verification.active_auth_id
+    );
+  }
+  const parentAuthHash =
+    params.parent_auth_hash ??
+    (cachedSnap?.verification.valid ? cachedSnap.verification.active_auth_hash || undefined : undefined);
+  const parentAuthId =
+    params.parent_auth_id ??
+    (cachedSnap?.verification.valid ? cachedSnap.verification.active_auth_id || undefined : undefined);
 
   const now = new Date();
   const record: IssuedCertificateRecord = {
@@ -118,6 +141,8 @@ export function issueAndStoreCertificate(params: {
     timestamp: now.toISOString(),
     siteName: params.siteName,
     verifiedBySupervisor: false,
+    ...(parentAuthHash ? { parent_auth_hash: parentAuthHash } : {}),
+    ...(parentAuthId ? { parent_auth_id: parentAuthId } : {}),
   };
 
   const existing = getIssuedCertificates();
@@ -133,11 +158,29 @@ export function issueAndStoreCertificate(params: {
 export function markCertificateVerified(
   certificateId: string,
   supervisorName: string,
-  supervisorRegNo: string
+  supervisorRegNo: string,
+  atoAnchor?: { parent_auth_hash?: string; parent_auth_id?: string }
 ): IssuedCertificateRecord | null {
+  const cachedSnap = getCachedAuthorizationSnapshot();
+  if (!atoAnchor?.parent_auth_hash && cachedSnap && !cachedSnap.verification.valid) {
+    throw new AuthorizationGateError(
+      cachedSnap.verification.reason ?? 'MISSING',
+      'CERTIFICATE_SUPERVISOR_VERIFICATION',
+      cachedSnap.verification.active_auth_id
+    );
+  }
   const certs = getIssuedCertificates();
   const idx = certs.findIndex((c) => c.certificateId === certificateId);
   if (idx === -1) return null;
+
+  const parentAuthHash =
+    atoAnchor?.parent_auth_hash ??
+    certs[idx].parent_auth_hash ??
+    (cachedSnap?.verification.valid ? cachedSnap.verification.active_auth_hash || undefined : undefined);
+  const parentAuthId =
+    atoAnchor?.parent_auth_id ??
+    certs[idx].parent_auth_id ??
+    (cachedSnap?.verification.valid ? cachedSnap.verification.active_auth_id || undefined : undefined);
 
   const updated: IssuedCertificateRecord = {
     ...certs[idx],
@@ -145,6 +188,8 @@ export function markCertificateVerified(
     supervisorName: supervisorName.trim(),
     supervisorRegNo: supervisorRegNo.trim(),
     verifiedAt: new Date().toISOString(),
+    ...(parentAuthHash ? { parent_auth_hash: parentAuthHash } : {}),
+    ...(parentAuthId ? { parent_auth_id: parentAuthId } : {}),
   };
   certs[idx] = updated;
   try {

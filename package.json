@@ -2,7 +2,7 @@
   "license": "UNLICENSED",
   "name": "service-station-ohs-compliance",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,6 +10,7 @@
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview",
     "test:e2e": "playwright test",
+    "test:ato": "node scripts/test-gear-ato-charter.mjs",
     "build:api": "node scripts/build-api.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "test": "playwright test"

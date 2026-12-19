@@ -40,6 +40,8 @@ export interface ShiftHandoverAuditRecord {
   resolutionRootCause?: string;
   correctiveAction?: string;
   resolutionSha256Signature?: string;
+  parent_auth_hash?: string;
+  parent_auth_id?: string;
 }
 
 export interface AuditEventLogEntry {
@@ -52,6 +54,8 @@ export interface AuditEventLogEntry {
   timestampIso: string;
   details: string;
   sha256Signature: string;
+  parent_auth_hash?: string;
+  parent_auth_id?: string;
 }
 
 export interface RecordedWaybillEntry {
@@ -176,6 +180,8 @@ export interface CloseShiftHandoverInput {
   linkedNcrIds?: string[];
   notes?: string;
   sha256Signature?: string;
+  parent_auth_hash?: string;
+  parent_auth_id?: string;
 }
 
 /**
@@ -226,6 +232,8 @@ export function closeShiftHandover(input: CloseShiftHandoverInput): {
     linkedNcrIds: input.linkedNcrIds ? [...input.linkedNcrIds] : [],
     notes: input.notes,
     sha256Signature: sig,
+    ...(input.parent_auth_hash ? { parent_auth_hash: input.parent_auth_hash } : {}),
+    ...(input.parent_auth_id ? { parent_auth_id: input.parent_auth_id } : {}),
   };
 
   const auditEvent: AuditEventLogEntry = {
@@ -240,6 +248,8 @@ export function closeShiftHandover(input: CloseShiftHandoverInput): {
       ? `Shift ${input.shiftId} handed over with unresolved variance (${record.varianceLitres} L / ${currency} ${record.varianceValueLocal}). Assigned owner: ${assignedOwner}. Follow-up: OPEN_INVESTIGATION.`
       : `Shift ${input.shiftId} handed over within statutory wetstock & cash-up tolerance.`,
     sha256Signature: sig,
+    ...(input.parent_auth_hash ? { parent_auth_hash: input.parent_auth_hash } : {}),
+    ...(input.parent_auth_id ? { parent_auth_id: input.parent_auth_id } : {}),
   };
 
   const current = readLedger();
@@ -258,6 +268,8 @@ export interface ResolveVarianceInvestigationInput {
   rootCause: string;
   correctiveAction: string;
   sha256Signature?: string;
+  parent_auth_hash?: string;
+  parent_auth_id?: string;
 }
 
 /**
@@ -303,6 +315,12 @@ export function resolveVarianceInvestigation(
     resolutionRootCause: rootCause,
     correctiveAction: correctiveAction || 'Verified physical dip & meter calibration.',
     resolutionSha256Signature: resolutionSig,
+    ...(input.parent_auth_hash || existing.parent_auth_hash
+      ? { parent_auth_hash: input.parent_auth_hash || existing.parent_auth_hash }
+      : {}),
+    ...(input.parent_auth_id || existing.parent_auth_id
+      ? { parent_auth_id: input.parent_auth_id || existing.parent_auth_id }
+      : {}),
   };
 
   const auditEvent: AuditEventLogEntry = {
@@ -315,6 +333,8 @@ export function resolveVarianceInvestigation(
     timestampIso: nowIso,
     details: `Variance investigation resolved for shift ${updatedRecord.shiftId}. Root cause: ${rootCause}. Corrective action: ${updatedRecord.correctiveAction}.`,
     sha256Signature: resolutionSig,
+    ...(input.parent_auth_hash ? { parent_auth_hash: input.parent_auth_hash } : {}),
+    ...(input.parent_auth_id ? { parent_auth_id: input.parent_auth_id } : {}),
   };
 
   const nextHandovers = [...current.handovers];

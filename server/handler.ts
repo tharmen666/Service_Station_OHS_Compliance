@@ -2,6 +2,7 @@ import { executeStatutoryComplianceEngine } from '../src/api/compliance';
 import { GovernanceValidationError } from '../src/governance/inputGuard';
 import { LIMITS } from '../src/governance/policy';
 import { AuditStoreUnavailableError, getAuditStore, hashClientKey } from './store';
+import { ensureCharterInitialized } from '../src/lib/gear-ato-charter';
 
 function clientAddress(req: any): string {
   const fwd = req?.headers?.['x-forwarded-for'];
@@ -72,6 +73,15 @@ export default async function handler(req: any, res: any) {
     const recordId = store.mode === 'postgres' ? uuid : `DEMO-EPHEMERAL-${uuid}`;
     const governance = result.metadata.governance;
     if (governance) {
+      try {
+        const { verification } = await ensureCharterInitialized();
+        if (verification.valid && verification.active_auth_hash && verification.active_auth_id) {
+          governance.parentAuthHash = verification.active_auth_hash;
+          governance.activeAuthId = verification.active_auth_id;
+        }
+      } catch {
+        // non-blocking metadata stamp; never swallow validation or store failures
+      }
       governance.recordStore = store.mode;
       await store.writeAudit(recordId, governance);
       governance.recordId = recordId;

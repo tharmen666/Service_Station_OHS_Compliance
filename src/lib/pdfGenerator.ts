@@ -1,3 +1,9 @@
+import {
+  AtoAnchorSummary,
+  buildSection0AuthorizationAnchor,
+  getCachedAuthorizationSnapshot,
+} from './gear-ato-charter';
+
 /**
  * Generates a valid, standards-compliant PDF 1.4 document in the browser
  * and triggers a real file download (.pdf) without requiring external heavy dependencies.
@@ -36,13 +42,30 @@ function wrapLines(rawText: string, maxChars: number = 88): string[] {
   return lines;
 }
 
-export function buildValidPdfBytes(title: string, bodyText: string): Uint8Array {
+export function buildValidPdfBytes(
+  title: string,
+  bodyText: string,
+  atoAnchor?: AtoAnchorSummary
+): Uint8Array {
+  const effectiveAnchor =
+    atoAnchor ??
+    (getCachedAuthorizationSnapshot()?.verification.valid
+      ? getCachedAuthorizationSnapshot()!.verification
+      : null);
+  const section0Lines = effectiveAnchor
+    ? [
+        ...buildSection0AuthorizationAnchor(effectiveAnchor).pdfLines,
+        `----------------------------------------------------------------------------------------`,
+      ]
+    : [];
+
   const headerLines = [
     `FORECOURT SENTINEL - STATUTORY OHS COMPLIANCE DOCUMENT`,
     `Title: ${title}`,
     `Generated: ${new Date().toISOString()} | Jurisdiction: South Africa (OHS Act 85 of 1993 / SANS 10089-3)`,
     `POPIA Data-Minimisation Notice (Act 4 of 2013, Sec 10 & 14): Contains role placeholders only.`,
     `----------------------------------------------------------------------------------------`,
+    ...section0Lines,
     '',
   ];
 
@@ -84,8 +107,13 @@ export function buildValidPdfBytes(title: string, bodyText: string): Uint8Array 
   return encoder.encode(pdf);
 }
 
-export function downloadStatutoryPdf(filename: string, title: string, bodyText: string): Uint8Array {
-  const bytes = buildValidPdfBytes(title, bodyText);
+export function downloadStatutoryPdf(
+  filename: string,
+  title: string,
+  bodyText: string,
+  atoAnchor?: AtoAnchorSummary
+): Uint8Array {
+  const bytes = buildValidPdfBytes(title, bodyText, atoAnchor);
   if (typeof window !== 'undefined' && typeof Blob !== 'undefined') {
     const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
     const url = URL.createObjectURL(blob);

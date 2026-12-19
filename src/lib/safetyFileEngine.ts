@@ -38,8 +38,17 @@ export interface MasterSafetyFile {
     siteManager: string;
     safetyRep: string;
     dateGenerated: string;
+    parent_auth_hash?: string;
+    parent_auth_id?: string;
   };
   sections: MasterSafetyFileSection[];
+}
+
+export interface SafetyFileAtoAnchor {
+  authId: string;
+  parentAuthHash: string;
+  configFingerprint?: string;
+  approverName?: string;
 }
 
 function normalizeGovernanceText(value: string): string {
@@ -54,11 +63,26 @@ export class SafetyFileEngine {
   /**
    * Generates a generic, brand-neutral OHS Safety File structure with customizable site details.
    */
-  public static generateMasterSafetyFile(details: SiteDetails): MasterSafetyFile {
+  public static generateMasterSafetyFile(
+    details: SiteDetails,
+    atoAnchor?: SafetyFileAtoAnchor
+  ): MasterSafetyFile {
     const cleanSite = normalizeGovernanceText(details.siteName);
     const cleanAddress = normalizeGovernanceText(details.physicalAddress);
     const cleanManager = normalizeGovernanceText(details.managerName);
     const cleanSafetyRep = normalizeGovernanceText(details.safetyRepresentative);
+
+    const section0: MasterSafetyFileSection[] = atoAnchor
+      ? [
+          {
+            sectionNumber: 0,
+            title: 'System Authorization & Evidence Anchor',
+            content: `Charter ID: ${atoAnchor.authId} | parent_auth_hash: ${atoAnchor.parentAuthHash}${
+              atoAnchor.configFingerprint ? ` | config_fingerprint_sha256: ${atoAnchor.configFingerprint}` : ''
+            }${atoAnchor.approverName ? ` | Authorizing Official: ${atoAnchor.approverName}` : ''}`,
+          },
+        ]
+      : [];
 
     return {
       header: {
@@ -68,9 +92,11 @@ export class SafetyFileEngine {
         address: cleanAddress || "[ENTER PHYSICAL ADDRESS]",
         siteManager: cleanManager || "[ENTER APPOINTED 16.1 / 16.2 MANAGER]",
         safetyRep: cleanSafetyRep || "[ENTER ELECTED SAFETY REP]",
-        dateGenerated: details.effectiveDate || new Date().toISOString().split('T')[0]
+        dateGenerated: details.effectiveDate || new Date().toISOString().split('T')[0],
+        ...(atoAnchor ? { parent_auth_hash: atoAnchor.parentAuthHash, parent_auth_id: atoAnchor.authId } : {}),
       },
       sections: [
+        ...section0,
         {
           sectionNumber: 1,
           title: "Health & Safety Policy Statement",

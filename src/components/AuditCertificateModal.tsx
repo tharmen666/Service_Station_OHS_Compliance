@@ -10,6 +10,10 @@ import {
   getIssuedCertificates,
 } from '../lib/certificateStore';
 import { assessmentQuestions } from '../data/assessmentData';
+import {
+  enforceAuthorizationGate,
+  ensureCharterInitialized,
+} from '../lib/gear-ato-charter';
 
 interface AuditCertificateModalProps {
   isOpen: boolean;
@@ -55,15 +59,59 @@ export const AuditCertificateModal: React.FC<AuditCertificateModalProps> = ({
   const [supervisorReg, setSupervisorReg] = useState<string>('');
   const [confirmCheck, setConfirmCheck] = useState<boolean>(false);
   const [verificationError, setVerificationError] = useState<string>('');
+  const [atoBlockError, setAtoBlockError] = useState<string>('');
   const [allCerts, setAllCerts] = useState<IssuedCertificateRecord[]>([]);
 
   useEffect(() => {
     if (!isOpen) return;
+    let active = true;
     setVerificationError('');
+    setAtoBlockError('');
     setConfirmCheck(false);
     setAllCerts(getIssuedCertificates());
 
     if (isPassed) {
+      void ensureCharterInitialized()
+        .then(() =>
+          enforceAuthorizationGate('CERTIFICATE_ISSUANCE', { actor: candidateName })
+        )
+        .then((gate) => {
+          if (!active) return;
+          const record = issueAndStoreCertificate({
+            candidateName,
+            moduleName: actualModule,
+            score: actualScore,
+            totalQuestions: denominator,
+            answeredCount: actualAnswered,
+            siteName,
+            parent_auth_hash: gate.active_auth_hash || undefined,
+            parent_auth_id: gate.active_auth_id || undefined,
+          });
+          setIssuedCert(record);
+          setAllCerts(getIssuedCertificates());
+        })
+        .catch((err: any) => {
+          if (!active) return;
+          setIssuedCert(null);
+          setAtoBlockError(err?.message || 'AUTHORIZATION_REQUIRED_OR_DRIFTED');
+        });
+    } else {
+      setIssuedCert(null);
+    }
+    return () => {
+      active = false;
+    };
+  }, [isOpen, actualScore, denominator, isPassed]);
+
+  if (!isOpen) return null;
+
+  const handleReissueForCandidate = async () => {
+    if (!isPassed) return;
+    setAtoBlockError('');
+    try {
+      const gate = await enforceAuthorizationGate('CERTIFICATE_ISSUANCE', {
+        actor: candidateName,
+      });
       const record = issueAndStoreCertificate({
         candidateName,
         moduleName: actualModule,
@@ -71,31 +119,17 @@ export const AuditCertificateModal: React.FC<AuditCertificateModalProps> = ({
         totalQuestions: denominator,
         answeredCount: actualAnswered,
         siteName,
+        parent_auth_hash: gate.active_auth_hash || undefined,
+        parent_auth_id: gate.active_auth_id || undefined,
       });
       setIssuedCert(record);
       setAllCerts(getIssuedCertificates());
-    } else {
-      setIssuedCert(null);
+    } catch (err: any) {
+      setAtoBlockError(err?.message || 'AUTHORIZATION_REQUIRED_OR_DRIFTED');
     }
-  }, [isOpen, actualScore, denominator, isPassed]);
-
-  if (!isOpen) return null;
-
-  const handleReissueForCandidate = () => {
-    if (!isPassed) return;
-    const record = issueAndStoreCertificate({
-      candidateName,
-      moduleName: actualModule,
-      score: actualScore,
-      totalQuestions: denominator,
-      answeredCount: actualAnswered,
-      siteName,
-    });
-    setIssuedCert(record);
-    setAllCerts(getIssuedCertificates());
   };
 
-  const handleVerifySignOff = (e: React.FormEvent) => {
+  const handleVerifySignOff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!issuedCert) return;
     if (!supervisorName.trim() || !supervisorReg.trim() || !confirmCheck) {
@@ -104,15 +138,27 @@ export const AuditCertificateModal: React.FC<AuditCertificateModalProps> = ({
       );
       return;
     }
-    const updated = markCertificateVerified(
-      issuedCert.certificateId,
-      supervisorName,
-      supervisorReg
-    );
-    if (updated) {
-      setIssuedCert(updated);
-      setAllCerts(getIssuedCertificates());
-      setVerificationError('');
+    setAtoBlockError('');
+    try {
+      const gate = await enforceAuthorizationGate('CERTIFICATE_SUPERVISOR_VERIFICATION', {
+        actor: supervisorName.trim(),
+      });
+      const updated = markCertificateVerified(
+        issuedCert.certificateId,
+        supervisorName,
+        supervisorReg,
+        {
+          parent_auth_hash: gate.active_auth_hash || undefined,
+          parent_auth_id: gate.active_auth_id || undefined,
+        }
+      );
+      if (updated) {
+        setIssuedCert(updated);
+        setAllCerts(getIssuedCertificates());
+        setVerificationError('');
+      }
+    } catch (err: any) {
+      setAtoBlockError(err?.message || 'AUTHORIZATION_REQUIRED_OR_DRIFTED');
     }
   };
 
@@ -208,6 +254,17 @@ export const AuditCertificateModal: React.FC<AuditCertificateModalProps> = ({
               </div>
             </div>
 
+            {/* ATO Fail-Closed Gate Alert */}
+            {atoBlockError && (
+              <div
+                role="alert"
+                data-testid="cert-ato-blocked-banner"
+                className="p-4 rounded-xl bg-rose-950/70 border border-rose-500/70 text-rose-200 text-xs font-bold break-words"
+              >
+                {atoBlockError}
+              </div>
+            )}
+
             {/* Candidate Input */}
             <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-end gap-3">
               <div className="flex-1">
@@ -262,6 +319,15 @@ export const AuditCertificateModal: React.FC<AuditCertificateModalProps> = ({
                 >
                   Certificate Ref: {issuedCert?.certificateId}
                 </span>
+                {issuedCert?.parent_auth_hash && (
+                  <span
+                    className="text-[11px] text-cyan-300 font-mono mt-1 block break-all"
+                    data-testid="cert-parent-auth-hash"
+                  >
+                    ATO Anchor ({issuedCert.parent_auth_id || 'CHARTER'}):{' '}
+                    {issuedCert.parent_auth_hash.slice(0, 16)}...
+                  </span>
+                )}
               </div>
               <div className="bg-slate-950 p-4 rounded-xl border border-slate-800">
                 <span className="text-xs text-slate-300 block mb-1">Sign-Off Authority:</span>
